@@ -1,6 +1,6 @@
 {
   "name": "idemseal",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "External side-effect idempotency ledger, 504-after-commit read-back reconciliation, deferred irreversible Escrow Outbox, idempotent LIFO saga compensation & WYSIWYS Ed25519 approval binding for AI agents.",
   "type": "module",
