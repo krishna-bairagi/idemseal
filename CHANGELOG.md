@@ -2,6 +2,12 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [0.5.0] — 2026-12-28
+
+### Added
+- **Live Browser OTLP Trace & Signed Escalation Alert Exporter (`Export OTLP & Signed Alert (v0.5)`):** Executes `buildIdemSealOtlpTracePayload`, `signEscalationWebhook`, and `verifyEscalationWebhook` live via Web Crypto inside the Receipts & Auditor playground tab.
+- **SHA-256 Verified 1-Command Installer (`install.sh`) & Standalone Release Assets.**
+
 ## [0.4.0] — 2026-12-27
 
 ### Added

@@ -36,9 +36,10 @@ try {
   await page.getByRole("tab", { name: /WYSIWYS Tamper Lab/i }).click();
   await page.getByText(/Ed25519|approval|tamper/i).first().waitFor({ state: "visible" });
 
-  // Exercise Receipts & Auditor tab
+  // Exercise Receipts & Auditor tab + v0.5 OTLP & Signed Escalation Exporter
   await page.getByRole("tab", { name: /Receipts & Auditor/i }).click();
-  await page.getByText(/receipt|ledger|audit/i).first().waitFor({ state: "visible" });
+  await page.getByRole("button", { name: /Export OTLP & Signed Alert/i }).click();
+  await page.getByText(/OTLP_AND_HMAC_VERIFIED/i).first().waitFor({ state: "visible" });
 
   // Mobile layout check
   await page.setViewportSize({ width: 390, height: 844 });

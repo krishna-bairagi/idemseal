@@ -1,4 +1,12 @@
-import { auditToolManifest, ProviderManifestRegistry, type ExternalToolDefinition, type SignedSettlementReceipt } from "@idemseal/core";
+import {
+  auditToolManifest,
+  buildIdemSealOtlpTracePayload,
+  ProviderManifestRegistry,
+  signEscalationWebhook,
+  verifyEscalationWebhook,
+  type ExternalToolDefinition,
+  type SignedSettlementReceipt,
+} from "@idemseal/core";
 import { button, details, div, el, errorText, heading, json, panel, report, span, status, tag } from "../../shared/src/ui.ts";
 import type { BrowserLedger, Snapshot } from "./session.ts";
 
@@ -19,7 +27,7 @@ function toolsFrom(text: string): ExternalToolDefinition[] {
 }
 
 export function auditor(browser: BrowserLedger) {
-  const current = div(""), result = status(), payload = div(""), auditResult = status(), findings = div("stack");
+  const current = div(""), result = status(), payload = div(""), otlpBox = div(""), auditResult = status(), findings = div("stack");
   let receipt: SignedSettlementReceipt | undefined;
   let original: SignedSettlementReceipt | undefined;
   let issuedFor: Snapshot | undefined;
@@ -65,6 +73,31 @@ export function auditor(browser: BrowserLedger) {
   const verify = button("Verify", () => void inspect("verify"), "", "shield");
   const tamper = button("Tamper 1 byte", () => void inspect("tamper"), "danger", "bolt");
   const restore = button("Restore", () => void inspect("restore"), "", "reset");
+  const exportOtlp = button("Export OTLP & Signed Alert (v0.5)", async () => {
+    try {
+      const effects = browser.active?.effects ?? [];
+      const trace = await buildIdemSealOtlpTracePayload(effects, { serviceName: "idemseal-playground" });
+      const sampleAlert = JSON.stringify({
+        event: "idemseal.escalation",
+        effectCount: effects.length,
+        spanCount: trace.resourceSpans[0]?.scopeSpans[0]?.spans.length ?? 0,
+      });
+      const signed = await signEscalationWebhook(sampleAlert, "idemseal_demo_hmac_secret", 1766889900);
+      const ok = await verifyEscalationWebhook(
+        sampleAlert,
+        { "x-idemseal-timestamp": signed.timestamp, "x-idemseal-signature-256": signed.signatureHeader },
+        "idemseal_demo_hmac_secret",
+        { nowSec: 1766889905 }
+      );
+      otlpBox.replaceChildren(
+        div("row", tag(ok.valid ? "OTLP_AND_HMAC_VERIFIED" : "HMAC_FAILED", ok.valid ? "green" : "red"),
+          span("mono", "spans=" + (trace.resourceSpans[0]?.scopeSpans[0]?.spans.length ?? 0))),
+        details("OTLP ExportTraceServiceRequest + X-IdemSeal-Signature", { signatureHeader: signed.signatureHeader, otlp: trace })
+      );
+    } catch (e) {
+      otlpBox.replaceChildren(el("p", "muted", errorText(e)));
+    }
+  }, "", "shield");
   const editor = el("textarea");
   editor.setAttribute("aria-label", "Tool manifest JSON");
   editor.spellcheck = false;
@@ -90,7 +123,7 @@ export function auditor(browser: BrowserLedger) {
   update();
   const node = div("", heading("Settlement Receipt & Manifest Auditor", "Sign a snapshot of the latest ledger or check a tool definition for unsafe side effects."),
     div("cols", panel("Settlement receipt", "file", div("stack pad", current,
-      div("row", issue,verify,tamper,restore), result,payload, el("p","muted","Receipts form a hash chain for this page session. Tampering changes one byte of the receipt ID in a copy."))),
+      div("row", issue,verify,tamper,restore,exportOtlp), result,payload,otlpBox, el("p","muted","Receipts form a hash chain for this page session. Tampering changes one byte of the receipt ID in a copy."))),
     panel("Tool manifest", "code", div("stack pad", editor,audit,auditResult,findings))));
   return { node, update };
 }
