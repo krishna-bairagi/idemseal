@@ -28,9 +28,13 @@ try {
   await page.goto(process.env.PLAYGROUND, { waitUntil: "networkidle" });
   await page.getByText(/Engine online/i).first().waitFor({ state: "visible" });
 
-  // Exercise Webhooks & 429 (v0.3) tab (live Web Crypto HMAC-SHA256)
+  // Exercise Webhooks & 429 (v0.3) + Poison-Pill DLQ Circuit Breaker (v0.6)
   await page.getByRole("tab", { name: /Webhooks & 429/i }).click();
   await page.getByText(/HMAC_VERIFIED/i).first().waitFor({ state: "visible" });
+  await page.getByRole("button", { name: /Fire HTTP 400 Poison Pill/i }).click();
+  await page.getByText(/SCHEMA_400_POISON/i).first().waitFor({ state: "visible" });
+  await page.getByRole("button", { name: /Fire HTTP 504 Timeout/i }).click();
+  await page.getByText(/LOCK_AMBIGUOUS_RECONCILE/i).first().waitFor({ state: "visible" });
 
   // Exercise WYSIWYS Tamper Lab tab
   await page.getByRole("tab", { name: /WYSIWYS Tamper Lab/i }).click();

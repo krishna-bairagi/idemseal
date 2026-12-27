@@ -1,4 +1,5 @@
 import {
+  RetryCircuitBreaker,
   hmacSha256Hex,
   parseRetryAfterMs,
   verifyProviderWebhookSignature,
@@ -105,8 +106,60 @@ export function webhookTab(): HTMLElement {
     button("Invalid Header", () => { retryInput.value = "soon"; evaluateRetryAfter(); }, "ghost"),
   );
 
+  let breaker = new RetryCircuitBreaker({ maxAttemptsPerEffect: 4, maxSessionRetryBudget: 10, baseBackoffMs: 500, maxBackoffMs: 30_000 });
+  const dlqOut = div("stack");
+  const dlqLog: string[] = [];
+
+  function renderDlq(headline = "Breaker armed (0 retries used, 0 DLQ entries).", tone: "" | "green" | "amber" | "red" = "green") {
+    const entries = breaker.listDlq();
+    const listNodes = entries.map((e) =>
+      div("row",
+        tag(`${e.status} · ${e.failureClass}`, e.status === "QUARANTINED" ? "red" : "green"),
+        el("code", "mono", `${e.effectKey} (HTTP ${e.lastStatusCode}, attempts=${e.attempts})`),
+        e.status === "QUARANTINED"
+          ? button("Approve Replay", () => {
+              breaker.resolveDlq(e.effectKey, "REPLAY_APPROVED", "Operator inspected payload & authorized replay");
+              dlqLog.unshift(`OPERATOR REPLAY_APPROVED -> ${e.effectKey}`);
+              renderDlq(`Approved replay for ${e.effectKey}`, "green");
+            }, "ghost")
+          : el("span", "", e.operatorNote ?? "")));
+    dlqOut.replaceChildren(
+      div("row", tag(headline, tone)),
+      ...listNodes,
+      ...(dlqLog.length ? [el("pre", "mono", dlqLog.slice(0, 6).join("\n"))] : []),
+    );
+  }
+
+  const dlqBtns = div("row",
+    button("Fire HTTP 400 Poison Pill", () => {
+      const r = breaker.recordFailure({ effectKey: "eff_stripe_bad_schema", provider: "stripe", operation: "charges.create", statusCode: 400 });
+      dlqLog.unshift(`${r.action} [${r.failureClass}] attempt=${r.attemptNumber} sessionRetries=${r.sessionRetriesUsed}`);
+      renderDlq(`${r.action} · ${r.failureClass} (0 wasted retries)`, "red");
+    }, "warn", "bolt"),
+    button("Fire HTTP 504 Timeout", () => {
+      const r = breaker.recordFailure({ effectKey: "eff_stripe_timeout_504", provider: "stripe", operation: "refunds.create", statusCode: 504 });
+      dlqLog.unshift(`${r.action} [${r.failureClass}] — locked for read-back/webhook`);
+      renderDlq(`${r.action} · ${r.failureClass}`, "amber");
+    }, "ghost", "clock"),
+    button("Fire Transient 429 Storm (×4)", () => {
+      let last = breaker.recordFailure({ effectKey: "eff_github_429_storm", provider: "github", operation: "issues.create", statusCode: 429, retryAfterMs: 1000 });
+      dlqLog.unshift(`Attempt #${last.attemptNumber}: ${last.action} backoff=${last.backoffMs}ms`);
+      for (let i = 0; i < 3; i++) {
+        last = breaker.recordFailure({ effectKey: "eff_github_429_storm", provider: "github", operation: "issues.create", statusCode: 429 });
+        dlqLog.unshift(`Attempt #${last.attemptNumber}: ${last.action} backoff=${last.backoffMs}ms`);
+      }
+      renderDlq(`${last.action} · ${last.reason}`, last.action === "QUARANTINE_DLQ" ? "red" : "amber");
+    }, "primary", "shield"),
+    button("Reset Breaker", () => {
+      breaker = new RetryCircuitBreaker({ maxAttemptsPerEffect: 4, maxSessionRetryBudget: 10, baseBackoffMs: 500, maxBackoffMs: 30_000 });
+      dlqLog.length = 0;
+      renderDlq();
+    }, "ghost"),
+  );
+
   void evaluateWebhook();
   evaluateRetryAfter();
+  renderDlq();
 
   return div("stack",
     el("section", "card",
@@ -122,5 +175,10 @@ export function webhookTab(): HTMLElement {
       el("p", "", "Deterministically parses delta-seconds and HTTP-date Retry-After headers to prevent agent retry storms against rate-limited SaaS APIs."),
       retryBtns,
       el("label", "", "Retry-After Header Value", retryInput),
-      retryOut));
+      retryOut),
+    el("section", "card",
+      div("row", icon("shield", 18), el("h2", "", "Poison-Pill DLQ & Runaway-Retry Circuit Breaker (v0.6.0)")),
+      el("p", "", "Quarantines non-retryable 400/401/403/409 poison pills on attempt #1, locks 504 timeouts for read-back, and bounds exponential backoff + session retry budgets."),
+      dlqBtns,
+      dlqOut));
 }
