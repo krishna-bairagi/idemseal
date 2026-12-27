@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [0.6.0] — 2026-12-28
+
+### Added
+- **Deterministic Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker (`packages/core/src/dlq-quarantine.ts`):** Classifies failure codes (`TRANSIENT_429_5XX`, `AUTH_401_403_HARD`, `SCHEMA_400_POISON`, `CONFLICT_409_DRIFT`, `AMBIGUOUS_504_LOCK`), enforces per-effect & per-session retry ceilings, quarantines non-retryable poison pills on attempt #1, and gates DLQ replays on explicit operator approval.
+
 ## [0.5.0] — 2026-12-28
 
 ### Added
