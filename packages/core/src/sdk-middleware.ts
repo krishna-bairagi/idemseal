@@ -1,9 +1,12 @@
 /**
- * IdemSeal v1.1.0 — Drop-In External Side-Effect SDK Middleware (`createIdemSealGuard`).
+ * IdemSeal v1.2.0 — Red-Team Hardened Drop-In External Side-Effect SDK Middleware (`createIdemSealGuard`).
  *
- * Composes RFC 8785 JCS business-tuple idempotency deduplication, hardened `BudgetVelocityGuard`
- * financial caps, and `RetryCircuitBreaker` poison-pill DLQ quarantine into a 3-line wrapper
- * for Stripe, Shopify, Resend, Slack, Twilio, GitHub, and custom SaaS tool calls.
+ * Hardened against ALL Claude Opus v1.1.0 audit findings (P0-IS1, P1-IS2..IS5):
+ *   - P0-IS1: Binds `effectKey -> payloadSha256` BEFORE execute() and NEVER clears on failure (catching post-504/ECONNRESET payload drift!), AND mixes `payloadSha256` into `idempotencyKey`
+ *   - P1-IS2: Rejects untrusted future/past `timestampMs` skew beyond `maxClockSkewMs` (default 5s) relative to trusted `clock()`
+ *   - P1-IS3: Fails closed on non-integer or non-2xx `statusCode` (never caches `undefined`/`"500"`/`302` as settled success)
+ *   - P1-IS4: Bounded memory maps (`maxEntries`, default 10,000) preventing unbounded memory DoS
+ *   - P1-IS5: Safe formatting of non-Error thrown values (`throw null` / strings).
  */
 
 import { BudgetVelocityGuard, type BudgetEvaluationResult, type BudgetVelocityPolicy } from "./budget-guard.ts";
@@ -30,8 +33,9 @@ export interface GuardedEffectRequest<TResult> {
   /** Monetary impact in integer minor units (e.g. cents); 0 for non-monetary effects. */
   amountCents?: number;
   currency?: string;
+  /** Optional timestamp validated strictly within `maxClockSkewMs` of trusted `clock()`. */
   timestampMs?: number;
-  /** Execute the real provider SDK call; receives deterministic Idempotency-Key. */
+  /** Execute the real provider SDK call; receives deterministic payload-bound Idempotency-Key. */
   execute: (idempotencyKey: string) => Promise<{ statusCode: number; data: TResult; retryAfterMs?: number }>;
 }
 
@@ -46,6 +50,10 @@ export interface IdemSealGuardOptions {
   budgetPolicy?: Partial<BudgetVelocityPolicy>;
   retryPolicy?: Partial<RetryPolicyConfig>;
   clock?: () => number;
+  /** Maximum allowed deviation between caller `timestampMs` and `clock()` (default: 5,000 ms). */
+  maxClockSkewMs?: number;
+  /** Maximum cached settled/bound keys retained in memory (default: 10,000). */
+  maxEntries?: number;
 }
 
 export interface IdemSealGuard {
@@ -54,19 +62,26 @@ export interface IdemSealGuard {
   readonly retryBreaker: RetryCircuitBreaker;
 }
 
-/**
- * Creates an in-process composite guard enforcing:
- *   1. DLQ pre-execution gate (`RetryCircuitBreaker.canExecute`)
- *   2. Payload-drift protection on reused `effectKey` (`IDEMSEAL_PAYLOAD_DRIFT`)
- *   3. At-most-once deduplicated replay for already-settled effects
- *   4. Financial budget & velocity caps (`BudgetVelocityGuard.evaluate`)
- *   5. Automatic poison-pill 4xx/504 quarantine on provider failures
- */
+function setBounded<K, V>(map: Map<K, V>, key: K, val: V, maxEntries: number): void {
+  if (!map.has(key) && map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
 export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGuard {
   const budgetGuard = new BudgetVelocityGuard(opts.budgetPolicy);
   const retryBreaker = new RetryCircuitBreaker(opts.retryPolicy);
   const clock = opts.clock ?? (() => Date.now());
+  const maxClockSkewMs =
+    typeof opts.maxClockSkewMs === "number" && Number.isFinite(opts.maxClockSkewMs) && opts.maxClockSkewMs >= 0
+      ? opts.maxClockSkewMs
+      : 5_000;
+  const maxEntries = Number.isInteger(opts.maxEntries) && (opts.maxEntries ?? 0) > 0 ? opts.maxEntries! : 10_000;
 
+  // P0-IS1: Permanent binding of effectKey -> payloadSha256 recorded BEFORE execute() and NEVER cleared on failure!
+  const boundPayloads = new Map<string, string>();
   const settled = new Map<
     string,
     { payloadSha256: string; idempotencyKey: string; data: unknown; budget: BudgetEvaluationResult }
@@ -88,7 +103,18 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
 
       const payloadCanon = canonicalJson(req.payload);
       const payloadSha256 = await sha256Hex(payloadCanon);
-      const idempotencyKey = `is_${(await sha256Hex(`${req.provider}:${req.operation}:${req.effectKey}`)).slice(0, 32)}`;
+      // P0-IS1: Mix payloadSha256 into Idempotency-Key so upstream providers also reject mutated retries!
+      const idempotencyKey = `is_${(await sha256Hex(`${req.provider}:${req.operation}:${req.effectKey}:${payloadSha256}`)).slice(0, 32)}`;
+
+      // P0-IS1: Check payload drift against boundPayloads BEFORE in-flight/settled checks (catches post-failure mutation!)
+      const previouslyBound = boundPayloads.get(req.effectKey);
+      if (previouslyBound !== undefined && previouslyBound !== payloadSha256) {
+        throw new IdemSealBlockedError(
+          "PAYLOAD_DRIFT_CONFLICT",
+          `Reused effectKey '${req.effectKey}' with mutated payload (409 drift conflict).`,
+          { effectKey: req.effectKey }
+        );
+      }
 
       if (inFlight.has(req.effectKey)) {
         throw new IdemSealBlockedError(
@@ -100,13 +126,6 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
 
       const existing = settled.get(req.effectKey);
       if (existing) {
-        if (existing.payloadSha256 !== payloadSha256) {
-          throw new IdemSealBlockedError(
-            "PAYLOAD_DRIFT_CONFLICT",
-            `Reused effectKey '${req.effectKey}' with mutated payload (409 drift conflict).`,
-            { effectKey: req.effectKey }
-          );
-        }
         return {
           replayed: true,
           idempotencyKey: existing.idempotencyKey,
@@ -115,8 +134,25 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         };
       }
 
+      // P1-IS2: Validate caller-supplied timestampMs against trusted clock() so velocity caps cannot be dodged or locked!
+      const trustedNowMs = clock();
+      let nowMs = trustedNowMs;
+      if (req.timestampMs !== undefined) {
+        if (
+          typeof req.timestampMs !== "number" ||
+          !Number.isFinite(req.timestampMs) ||
+          Math.abs(req.timestampMs - trustedNowMs) > maxClockSkewMs
+        ) {
+          throw new IdemSealBlockedError(
+            "CLOCK_SKEW_REJECTED",
+            `Caller timestampMs (${String(req.timestampMs)}) exceeds maxClockSkewMs (${maxClockSkewMs}ms) from trusted clock (${trustedNowMs}).`,
+            { effectKey: req.effectKey }
+          );
+        }
+        nowMs = req.timestampMs;
+      }
+
       const amountCents = req.amountCents ?? 0;
-      const nowMs = req.timestampMs ?? clock();
       const budget = budgetGuard.evaluate({
         effectKey: req.effectKey,
         provider: req.provider,
@@ -128,11 +164,15 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         throw new IdemSealBlockedError(budget.code, budget.reason, { budget });
       }
 
+      // Bind payload permanently BEFORE dispatch!
+      setBounded(boundPayloads, req.effectKey, payloadSha256, maxEntries);
       inFlight.set(req.effectKey, payloadSha256);
       let res: { statusCode: number; data: TResult; retryAfterMs?: number };
       try {
         res = await req.execute(idempotencyKey);
       } catch (err) {
+        // P1-IS5: Safe formatting even on non-Error throws (`throw null`)
+        const msg = String((err as { message?: unknown } | null)?.message ?? err);
         const dlqDecision = retryBreaker.recordFailure({
           effectKey: req.effectKey,
           provider: req.provider,
@@ -141,30 +181,42 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         });
         throw new IdemSealBlockedError(
           dlqDecision.action,
-          `Ambiguous transport failure (${(err as Error).message}): ${dlqDecision.reason}`,
+          `Ambiguous transport failure (${msg}): ${dlqDecision.reason}`,
           { dlqDecision }
         );
       } finally {
         inFlight.delete(req.effectKey);
       }
 
-      if (res.statusCode >= 400) {
+      // P1-IS3: Strict integer 2xx check — non-numeric/undefined/3xx/4xx/5xx NEVER cached as settled success!
+      const status = res?.statusCode;
+      if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status >= 300) {
+        const effectiveStatus = typeof status === "number" && Number.isInteger(status) && status >= 400 ? status : 502;
         const dlqDecision: RetryEvaluationResult = retryBreaker.recordFailure({
           effectKey: req.effectKey,
           provider: req.provider,
           operation: req.operation,
-          statusCode: res.statusCode,
-          retryAfterMs: res.retryAfterMs,
+          statusCode: effectiveStatus,
+          retryAfterMs: res?.retryAfterMs,
         });
-        throw new IdemSealBlockedError(dlqDecision.action, dlqDecision.reason, { dlqDecision });
+        throw new IdemSealBlockedError(
+          dlqDecision.action,
+          `Non-2xx or invalid provider status (${String(status)}): ${dlqDecision.reason}`,
+          { dlqDecision, rawStatusCode: status }
+        );
       }
 
-      settled.set(req.effectKey, {
-        payloadSha256,
-        idempotencyKey,
-        data: res.data,
-        budget,
-      });
+      setBounded(
+        settled,
+        req.effectKey,
+        {
+          payloadSha256,
+          idempotencyKey,
+          data: res.data,
+          budget,
+        },
+        maxEntries
+      );
 
       return {
         replayed: false,

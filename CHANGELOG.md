@@ -2,6 +2,13 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.2.0] — 2026-12-28
+
+### Red-Team Hardening of `createIdemSealGuard` (Claude Opus Audit — P0-IS1, P1-IS2..IS5)
+- **Post-Failure Payload-Drift Binding (`P0-IS1`):** Permanently binds `effectKey -> payloadSha256` BEFORE `execute()` (never cleared on failure) and mixes `payloadSha256` into `idempotencyKey`, stopping mutated retries after 504/ECONNRESET.
+- **Clock Skew, Strict 2xx & Bounded Maps (`P1-IS2..IS5`):** Rejects caller `timestampMs` skew beyond `maxClockSkewMs`, fails closed on non-integer/non-2xx `statusCode`, bounds cache maps via `maxEntries`, and safely formats non-Error throws (`throw null`).
+- **Regression Suite:** Added `tests/e2e/v120_middleware_audit.test.ts` (`64/64` tests passing).
+
 ## [1.1.0] — 2026-12-28
 
 ### Drop-In Side-Effect SDK Middleware (`createIdemSealGuard`)
