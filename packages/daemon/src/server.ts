@@ -3,12 +3,17 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, resolve, sep } from "node:path";
 import {
   auditToolManifest,
+  replayLedgerPolicy,
   runSplitScreenChaosDemo,
   signWysiwysApproval,
+  verifyQuartetProofBundle,
   verifyReceiptChain,
   verifySettlementReceipt,
   type ExternalToolDefinition,
   type IdemSealEngine,
+  type PolicyReplayOverride,
+  type QuartetProofBundle,
+  type QuartetVerifyPins,
   type SignedSettlementReceipt,
   type SignedWysiwysApproval,
 } from "@idemseal/core";
@@ -167,7 +172,7 @@ export class IdemSealStudioServer {
     }
 
     if (url.pathname === "/api/health" && req.method === "GET") {
-      return this.json({ ok: true, service: "idemseal-studio", version: "0.1.0" });
+      return this.json({ ok: true, service: "idemseal-studio", version: "0.2.0" });
     }
 
     if (!this.isAuthorized(req)) {
@@ -350,6 +355,23 @@ export class IdemSealStudioServer {
         });
         this.broadcast("receipt_issued", receipt);
         return this.json({ receipt }, 201);
+      }
+
+      if (url.pathname === "/api/replay" && req.method === "POST") {
+        const body = (await req.json().catch(() => ({}))) as { overrides?: PolicyReplayOverride[] };
+        const effects = this.store.listEffects(10_000);
+        const report = replayLedgerPolicy(effects, body.overrides ?? [], this.engine.registry);
+        return this.json({ report });
+      }
+
+      if (url.pathname === "/api/quartet/verify" && req.method === "POST") {
+        const body = (await req.json()) as { bundle: QuartetProofBundle; pins?: Partial<QuartetVerifyPins> };
+        const storeKp = await this.store.getOrCreateKeyPair();
+        const report = await verifyQuartetProofBundle(body.bundle, {
+          ...body.pins,
+          idemsealFingerprint: body.pins?.idemsealFingerprint ?? storeKp.fingerprint,
+        });
+        return this.json({ report }, report.valid ? 200 : 409);
       }
 
       if (url.pathname === "/api/receipts/verify" && req.method === "POST") {

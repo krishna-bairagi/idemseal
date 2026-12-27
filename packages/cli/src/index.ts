@@ -10,15 +10,21 @@ import {
   ChaosProviderWorld,
   extractToolsFromDocument,
   IdemSealEngine,
+  replayLedgerPolicy,
   runSplitScreenChaosDemo,
   UnconfiguredProductionExecutor,
+  verifyQuartetProofBundle,
   verifyReceiptChain,
   verifySettlementReceipt,
+  type PolicyReplayOverride,
+  type QuartetProofBundle,
   type SignedSettlementReceipt,
 } from "@idemseal/core";
 import {
   getIdemSealHomeDir,
+  IdemSealHttpProxy,
   IdemSealStudioServer,
+  LiveHttpProviderExecutor,
   runMcpStdioServer,
   SqliteLedgerStore,
 } from "@idemseal/daemon";
@@ -73,7 +79,7 @@ function isDemoMode(flags: Record<string, string | boolean>): boolean {
 }
 
 function printHelp(): void {
-  console.log(`IdemSeal v0.1.0 — External Side-Effect Idempotency, 504 Reconciliation & Saga Escrow Airlock
+  console.log(`IdemSeal v0.2.0 — External Side-Effect Idempotency, 504 Reconciliation & Saga Escrow Airlock
 
 Usage:
   idemseal demo                                Run split-screen Unprotected Agent vs IdemSeal Chaos Demo (<1s)
@@ -82,6 +88,12 @@ Usage:
   idemseal reconcile <effect-key> --token <t>  Run provider read-back probe to resolve UNKNOWN_AMBIGUOUS
   idemseal saga commit|rollback <saga-id> --token <t> [--demo]
                                                Flush Escrow Outbox or run idempotent LIFO saga rollback
+  idemseal proxy --upstream <url> [--port 7662]
+                                               Start real loopback HTTP Side-Effect Reverse Proxy
+  idemseal replay [--threshold <cents>] [--provider stripe] [--operation refunds.create]
+                                               Replay historical SQLite WAL ledger against stricter policy rules
+  idemseal quartet verify <bundle.json> --idemseal-fp <64hex> [--shroudkey-fp ...] [--alibilock-fp ...] [--rowlatch-fp ...]
+                                               Offline verify 4-Quadrant ShroudKey+AlibiLock+RowLatch+IdemSeal Ed25519 bundle
   idemseal check <tools.json...> [--sarif <f>] [--strict]
                                                Audit MCP/OpenAPI tool manifests for unguarded side effects
   idemseal mcp [--demo]                        Start JSON-RPC 2.0 MCP Side-Effect Airlock server (stdio)
@@ -386,6 +398,72 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       console.log(`RECEIPT VERIFIED (${rcpt.payload.receiptId}, fp=${res.computedFingerprint.slice(0, 16)}...)`);
       return 0;
     }
+  }
+
+  if (cmd === "proxy") {
+    const upstream = typeof flags.upstream === "string" ? flags.upstream : "";
+    if (!upstream) {
+      console.error("Usage: idemseal proxy --upstream http://127.0.0.1:9000 [--port 7662]");
+      return 2;
+    }
+    const store = await SqliteLedgerStore.open(cwd);
+    const approverKp = await store.getOrCreateApproverKeyPair();
+    const executor = new LiveHttpProviderExecutor(upstream);
+    const engine = new IdemSealEngine({ store, executor, pinnedApproverFingerprint: approverKp.fingerprint });
+    const port = typeof flags.port === "string" ? Number(flags.port) : 7662;
+    const proxy = new IdemSealHttpProxy(engine, { port });
+    const info = proxy.start();
+    console.log(`IdemSeal HTTP Side-Effect Airlock Proxy: ${info.url} -> ${upstream}`);
+    await new Promise(() => {});
+    return 0;
+  }
+
+  if (cmd === "replay") {
+    const store = await SqliteLedgerStore.open(cwd);
+    const effects = store.listEffects(10_000);
+    store.close();
+    const overrides: PolicyReplayOverride[] = [];
+    if (typeof flags.threshold === "string") {
+      overrides.push({
+        provider: typeof flags.provider === "string" ? flags.provider : "stripe",
+        operation: typeof flags.operation === "string" ? flags.operation : "charges.create",
+        approvalThresholdCents: Number(flags.threshold),
+      });
+    }
+    const report = replayLedgerPolicy(effects, overrides);
+    if (flags.json === true) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(
+        `IdemSeal Policy Replay: evaluated=${report.totalEvaluated} | newlyApprovalGated=${report.newlyApprovalGated} | newlyEscrowed=${report.newlyEscrowed} | newlyEscalatedRisk=${report.newlyEscalatedRisk}`
+      );
+    }
+    return 0;
+  }
+
+  if (cmd === "quartet" && positional[1] === "verify") {
+    const file = positional[2];
+    const isFp = typeof flags["idemseal-fp"] === "string" ? flags["idemseal-fp"] : "";
+    if (!file || !existsSync(resolve(cwd, file)) || !isFp) {
+      console.error(
+        "Usage: idemseal quartet verify <bundle.json> --idemseal-fp <64hex> [--shroudkey-fp <64hex>] [--alibilock-fp <64hex>] [--rowlatch-fp <64hex>]"
+      );
+      return 2;
+    }
+    const bundle = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as QuartetProofBundle;
+    const report = await verifyQuartetProofBundle(bundle, {
+      idemsealFingerprint: isFp,
+      shroudkeyFingerprint: typeof flags["shroudkey-fp"] === "string" ? flags["shroudkey-fp"] : undefined,
+      alibilockFingerprint: typeof flags["alibilock-fp"] === "string" ? flags["alibilock-fp"] : undefined,
+      rowlatchFingerprint: typeof flags["rowlatch-fp"] === "string" ? flags["rowlatch-fp"] : undefined,
+    });
+    if (flags.json === true) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`Quartet Proof Bundle: ${report.valid ? "VERIFIED" : "INVALID"} (${report.verifiedPlanesCount} plane(s))`);
+      for (const e of report.errors) console.error(`  - ${e}`);
+    }
+    return report.valid ? 0 : 1;
   }
 
   if (cmd === "studio") {
