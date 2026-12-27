@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  RetryCircuitBreaker,
   auditToolManifest,
   buildSarifReport,
   CHAOS_SCENARIOS,
@@ -256,6 +257,36 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (cmd === "demo") return cmdDemo();
   if (cmd === "doctor") return cmdDoctor();
   if (cmd === "check") return cmdCheck(positional.slice(1), flags);
+
+  if (cmd === "dlq-eval") {
+    const file = positional[1];
+    if (!file) {
+      console.error("Usage: idemseal dlq-eval <failures.json> [--max-attempts N] [--session-budget M] [--json]");
+      return 2;
+    }
+    const raw = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as Array<{
+      effectKey: string;
+      provider: string;
+      operation: string;
+      statusCode: number;
+      retryAfterMs?: number;
+    }>;
+    const breaker = new RetryCircuitBreaker({
+      ...(typeof flags["max-attempts"] === "string" ? { maxAttemptsPerEffect: Number(flags["max-attempts"]) } : {}),
+      ...(typeof flags["session-budget"] === "string" ? { maxSessionRetryBudget: Number(flags["session-budget"]) } : {}),
+    });
+    const decisions = raw.map((ev) => breaker.recordFailure(ev));
+    const dlq = breaker.listDlq();
+    if (flags.json === true) {
+      console.log(JSON.stringify({ eventsEvaluated: decisions.length, quarantinedCount: dlq.length, decisions, dlq }, null, 2));
+    } else {
+      console.log(`IdemSeal DLQ Circuit Breaker: evaluated ${decisions.length} event(s), ${dlq.length} quarantined`);
+      for (const d of decisions) {
+        console.log(`  [${d.action}] ${d.failureClass} (attempt #${d.attemptNumber}, backoff=${d.backoffMs}ms): ${d.reason}`);
+      }
+    }
+    return dlq.length > 0 ? 2 : 0;
+  }
 
   if (cmd === "chaos") {
     const scenarioId = typeof flags.scenario === "string" ? flags.scenario : "half-saga-escrow-rollback";
