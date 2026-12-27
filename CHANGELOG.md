@@ -2,6 +2,12 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.1.0] — 2026-12-28
+
+### Drop-In Side-Effect SDK Middleware (`createIdemSealGuard`)
+- **In-Process Composite Side-Effect Guard (`sdk-middleware.ts`):** Composes RFC 8785 business-tuple deduplication, concurrent in-flight lease conflict detection (`IN_FLIGHT_CONFLICT`), payload-drift 409 rejection, hardened `BudgetVelocityGuard` financial caps, and `RetryCircuitBreaker` poison-pill 4xx/504 quarantine into a 3-line wrapper for Stripe/Shopify/Resend/Slack/GitHub SDK calls.
+- **Tests:** Added `tests/e2e/v110_sdk_middleware.test.ts` (`63/63` tests passing).
+
 ## [1.0.0] — 2026-12-28
 
 ### General Availability (`v1.0.0` GA — 5-Plane Autonomous Agent Safety Quintet)

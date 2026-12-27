@@ -12,6 +12,7 @@ export * from "./webhook-reconciler.ts";
 export * from "./otlp-alerts.ts";
 export * from "./dlq-quarantine.ts";
 export * from "./budget-guard.ts";
+export * from "./sdk-middleware.ts";
 
 export { ManifestRegistry as ProviderManifestRegistry } from "./manifests.ts";
 export { deriveEffectIdentity as computeEffectIdentity } from "./canonical.ts";
