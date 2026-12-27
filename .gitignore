@@ -1,0 +1,12 @@
+node_modules/
+dist/
+apps/playground/public/main.js
+apps/studio/public/main.js
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+.idemseal/
+.vercel/
+apps/playground/public/main.css
+apps/studio/public/main.css

@@ -1,0 +1,42 @@
+main.stack { gap:0 }
+.endpoint { gap:7px }
+.unlock { display:grid; grid-template-columns:auto auto minmax(200px,1fr) auto; gap:18px; align-items:center; padding:20px }
+.unlock input { height:44px }
+.unlock button { height:44px }
+.symbol,.welcome-icon { display:grid; place-content:center; border-radius:10px; background:#10b98111; border:1px solid #10b98142; color:var(--mint); width:46px; height:46px }
+.label { margin-right:12px }
+.unlock+.notice { margin-top:14px }
+.welcome { padding:85px 12px; text-align:center; display:grid; gap:12px; justify-items:center }
+.welcome-icon { border:none; background:none; color:#516783 }
+.welcome h2 { font-size:21px; margin-top:5px }
+.welcome code { display:block; color:#afc5db; background:#0e1723; border-radius:6px; padding:9px 14px; font-size:12px; overflow-wrap:anywhere }
+.dashboard { gap:18px }
+.dashboard[aria-busy] button:not(.lock) { opacity:.6; cursor:progress }
+.session-actions,.task { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.session-actions .mono { font-size:12px }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.task { padding:15px 20px; font-size:13px; overflow-wrap:anywhere }
+.task+.task,.approval+.approval { border-top:1px solid var(--rim) }
+.task-label { display:grid; gap:6px; min-width:0 }
+.task-label summary { font-size:13px }
+.approval { padding:16px 20px }
+.approval .task { padding:0 }
+.dashboard .empty svg { color:var(--mint) }
+.dashboard select,.dashboard textarea { width:100% }
+.dashboard .row select { width:auto; flex:1 1 260px }
+.dashboard .notice { position:sticky; top:10px; z-index:2; box-shadow:0 2px 18px #0004; max-height:150px; overflow:auto }
+.dashboard .notice+.notice:not(:empty) { top:60px }
+.stack:empty { display:none }
+@media(max-width:900px) {
+  .unlock { grid-template-columns:1fr auto; gap:12px; padding:16px }
+  .unlock .symbol { display:none }
+  .unlock .label { grid-column:span 2 }
+}
+@media(max-width:600px) {
+  .endpoint { display:none }
+  .unlock,.pair { grid-template-columns:100% }
+  .unlock .label { grid-column:1 }
+  .welcome { padding-top:52px }
+  .task,.approval { padding:14px }
+  .session-actions .mono { font-size:11px }
+}

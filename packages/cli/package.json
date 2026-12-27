@@ -1,0 +1,12 @@
+{
+  "name": "@idemseal/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "idemseal": "./src/index.ts"
+  },
+  "dependencies": {
+    "@idemseal/core": "workspace:*",
+    "@idemseal/daemon": "workspace:*"
+  }
+}

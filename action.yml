@@ -1,0 +1,52 @@
+name: "IdemSeal Side-Effect Safety Gate"
+description: "Audit MCP and OpenAPI tool manifests for unguarded financial/communication side effects lacking deterministic business keys, read-back reconciliation, or Escrow Outbox deferral, and emit SARIF 2.1.0."
+branding:
+  icon: "lock"
+  color: "green"
+
+inputs:
+  files:
+    description: "Space-separated JSON tool manifest files to audit"
+    required: true
+  sarif:
+    description: "Optional output path for SARIF 2.1.0 report"
+    required: false
+    default: "idemseal.sarif"
+  strict:
+    description: "Fail CI on high-severity findings as well as critical"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.5.0"
+
+    - name: Install IdemSeal dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: bun install --frozen-lockfile || bun install
+
+    - name: Run IdemSeal Manifest Audit
+      shell: bash
+      env:
+        IS_FILES: ${{ inputs.files }}
+        IS_SARIF: ${{ inputs.sarif }}
+        IS_STRICT: ${{ inputs.strict }}
+        IS_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        ARGS=(check)
+        if [ -n "$IS_SARIF" ]; then
+          ARGS+=(--sarif "$IS_SARIF")
+        fi
+        if [ "$IS_STRICT" = "true" ]; then
+          ARGS+=(--strict)
+        fi
+        # shellcheck disable=SC2206
+        FILE_ARR=($IS_FILES)
+        ARGS+=(-- "${FILE_ARR[@]}")
+        bun run "$IS_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"

@@ -1,0 +1,69 @@
+name: IdemSeal CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-bun-node22:
+    name: Typecheck, Unit, Corpus (0% FPR) & E2E (Node 22 + Bun)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile || bun install
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run demo
+
+  test-bun-node24:
+    name: Typecheck & Full Suite (Node 24 + Bun)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile || bun install
+      - run: bun run typecheck
+      - run: bun test
+
+  build-bundles-verify:
+    name: Build Playground & Studio Bundles + CSP Safety Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile || bun install
+      - run: bun run build:ui
+      - name: Check CSP and DOM safety in sources and browser bundles
+        run: |
+          if grep -rlE "innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|unsafe-inline|unsafe-eval" apps; then
+            echo "Unsafe DOM sink found!"
+            exit 1
+          fi
+          for app in playground studio; do
+            dir="apps/$app/public"
+            for file in index.html styles.css main.js main.css; do
+              test -s "$dir/$file"
+            done
+            grep -q "script-src 'self'" "$dir/index.html"
+            test "$(grep -oi '<script' "$dir/index.html" | wc -l)" -eq 1
+            grep -Fq '<script src="./main.js"></script>' "$dir/index.html"
+            if grep -iE '[[:space:]](on[a-z]+|style)[[:space:]]*=' "$dir/index.html"; then
+              exit 1
+            fi
+          done
+          echo "Bundles verified clean."
