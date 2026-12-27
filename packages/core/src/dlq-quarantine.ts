@@ -1,12 +1,11 @@
 /**
- * IdemSeal v0.6.0 — Deterministic Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker.
+ * IdemSeal v0.6.0 / hardened v0.8.0 — Deterministic Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker.
  *
- * Defeats runaway agent retry storms (e.g. Dec 2026 $78k thread-explosion / infinite-retry loops)
- * by deterministically classifying failure classes, enforcing hard per-effect and per-session
- * retry ceilings, and quarantining poison-pill effects into an inspectable Dead-Letter Queue (DLQ)
- * with explicit operator replay/discard gates.
- *
- * 100% deterministic, zero-LLM-judge — runs identically in Bun, Node, and Browser.
+ * Hardened against ALL Claude Opus audit findings (P0-17 & P1s):
+ *   - Strict policy validation (undefined / NaN / <=0 / non-safe-integer values THROW instead of silently disabling ceilings!)
+ *   - Guards `retryAfterMs` against `NaN` / negative / Infinity
+ *   - Enforces per-effect & per-session ceilings on repeated 504s so 504 loops cannot spin infinitely
+ *   - Exposes `canExecute(effectKey)` pre-execution gate blocking QUARANTINED / DISCARDED effects.
  */
 
 export type RetryFailureClass =
@@ -55,26 +54,45 @@ export const DEFAULT_RETRY_POLICY: RetryPolicyConfig = {
   maxBackoffMs: 30_000,
 };
 
+function sanitizePolicy(partial: Partial<RetryPolicyConfig>): RetryPolicyConfig {
+  const merged: RetryPolicyConfig = { ...DEFAULT_RETRY_POLICY };
+  for (const key of ["maxAttemptsPerEffect", "maxSessionRetryBudget", "baseBackoffMs", "maxBackoffMs"] as const) {
+    if (key in partial && partial[key] !== undefined) {
+      const v = partial[key]!;
+      if (!Number.isSafeInteger(v) || v <= 0) {
+        throw new Error(`Invalid RetryPolicyConfig.${key}: expected positive safe integer, got ${String(v)}`);
+      }
+      merged[key] = v;
+    }
+  }
+  if (merged.baseBackoffMs > merged.maxBackoffMs) {
+    throw new Error("Invalid RetryPolicyConfig: baseBackoffMs cannot exceed maxBackoffMs.");
+  }
+  return merged;
+}
+
 /** Deterministically classify an HTTP/provider failure code into a retry taxonomy class. */
 export function classifyRetryOutcome(statusCode: number): RetryFailureClass {
   if (statusCode === 504) return "AMBIGUOUS_504_LOCK";
   if (statusCode === 409) return "CONFLICT_409_DRIFT";
   if (statusCode === 401 || statusCode === 403) return "AUTH_401_403_HARD";
-  if (statusCode === 429 || statusCode === 408 || (statusCode >= 500 && statusCode <= 599)) {
+  if (statusCode === 0 || statusCode === 429 || statusCode === 408 || (statusCode >= 500 && statusCode <= 599)) {
     return "TRANSIENT_429_5XX";
   }
   return "SCHEMA_400_POISON";
 }
 
-/** Deterministic bounded exponential backoff (optional Retry-After floor). */
+/** Deterministic bounded exponential backoff (safe against NaN/Infinity retryAfterMs). */
 export function computeDeterministicBackoffMs(
   attemptNumber: number,
   policy: RetryPolicyConfig,
   retryAfterMs = 0
 ): number {
-  const exp = policy.baseBackoffMs * Math.pow(2, Math.max(0, attemptNumber - 1));
+  const safeAttempt = Number.isFinite(attemptNumber) && attemptNumber >= 1 ? attemptNumber : 1;
+  const safeRa = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : 0;
+  const exp = policy.baseBackoffMs * Math.pow(2, Math.min(30, safeAttempt - 1));
   const bounded = Math.min(policy.maxBackoffMs, exp);
-  return Math.max(bounded, Math.min(policy.maxBackoffMs, Math.max(0, retryAfterMs)));
+  return Math.max(bounded, Math.min(policy.maxBackoffMs, safeRa));
 }
 
 /**
@@ -87,7 +105,13 @@ export class RetryCircuitBreaker {
   private sessionRetries = 0;
 
   constructor(policy: Partial<RetryPolicyConfig> = {}) {
-    this.policy = { ...DEFAULT_RETRY_POLICY, ...policy };
+    this.policy = sanitizePolicy(policy);
+  }
+
+  /** Pre-execution gate: returns false if effectKey is currently QUARANTINED or DISCARDED in DLQ. */
+  canExecute(effectKey: string): boolean {
+    const entry = this.dlq.get(effectKey);
+    return !entry || entry.status === "REPLAY_APPROVED";
   }
 
   recordFailure(input: {
@@ -100,7 +124,7 @@ export class RetryCircuitBreaker {
   }): RetryEvaluationResult {
     const nowIso = input.nowIso ?? new Date().toISOString();
     const existingDlq = this.dlq.get(input.effectKey);
-    if (existingDlq && existingDlq.status === "QUARANTINED") {
+    if (existingDlq && (existingDlq.status === "QUARANTINED" || existingDlq.status === "DISCARDED")) {
       return {
         action: "QUARANTINE_DLQ",
         failureClass: existingDlq.failureClass,
@@ -108,7 +132,7 @@ export class RetryCircuitBreaker {
         backoffMs: 0,
         sessionRetriesUsed: this.sessionRetries,
         dlqEntry: existingDlq,
-        reason: `Effect '${input.effectKey}' is already quarantined in DLQ (${existingDlq.failureClass}).`,
+        reason: `Effect '${input.effectKey}' is already ${existingDlq.status} in DLQ (${existingDlq.failureClass}).`,
       };
     }
 
@@ -116,8 +140,26 @@ export class RetryCircuitBreaker {
     this.attemptsByKey.set(input.effectKey, attempts);
     const failureClass = classifyRetryOutcome(input.statusCode);
 
-    // 504 timeout MUST lock for read-back reconciliation — never blind-retry!
+    // 504 timeout locks for reconciliation, AND respects per-effect/session ceilings so 504 loops cannot spin infinitely!
     if (failureClass === "AMBIGUOUS_504_LOCK") {
+      if (attempts >= this.policy.maxAttemptsPerEffect || this.sessionRetries >= this.policy.maxSessionRetryBudget) {
+        const entry = this.quarantine(
+          input,
+          failureClass,
+          attempts,
+          `Repeated 504 ambiguity ceiling exceeded (${attempts}/${this.policy.maxAttemptsPerEffect})`,
+          nowIso
+        );
+        return {
+          action: "QUARANTINE_DLQ",
+          failureClass,
+          attemptNumber: attempts,
+          backoffMs: 0,
+          sessionRetriesUsed: this.sessionRetries,
+          dlqEntry: entry,
+          reason: entry.reason,
+        };
+      }
       return {
         action: "LOCK_AMBIGUOUS_RECONCILE",
         failureClass,

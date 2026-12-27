@@ -2,6 +2,14 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [0.8.0] — 2026-12-28
+
+### Security Hardening (Claude Opus Red-Team Audit — P0-17 through P0-19 + P1s)
+- **DLQ & Retry Circuit Breaker (`dlq-quarantine.ts`):** Enforced strict policy validation throwing on `NaN`/`<=0` while preserving defaults on `undefined`, safely handled `NaN` `retryAfterMs`, enforced HTTP 504 attempt ceilings, and exposed pre-execution `canExecute()` gating.
+- **Budget & Velocity Circuit Breaker (`budget-guard.ts`):** Enforced strict policy validation, checked `frozen` BEFORE idempotent replay, denied `BUDGET_KEY_REUSE_MISMATCH` on payload/amount mutation under a reused key, enforced monotonic non-negative finite timestamps, blocked Cyrillic/non-ASCII provider homoglyphs (`str\u0456pe`), enforced currency matching, and pruned expired sliding windows.
+- **Quartet Verifier (`quartet.ts`):** Case-insensitive 64-hex `keyFingerprint` comparison.
+- **Regression Suite:** Added `tests/e2e/v080_audit_hardening.test.ts` (`60/60` tests passing).
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

@@ -186,7 +186,7 @@ async function verifyGenericEd25519Artifact(
       errors.push(`Invalid Ed25519 public key length (${pubBytes.length}).`);
     } else {
       computedFp = await sha256Hex(pubBytes);
-      if (computedFp !== ext.keyFingerprint) {
+      if (computedFp.toLowerCase() !== ext.keyFingerprint.toLowerCase()) {
         errors.push("Key fingerprint mismatch.");
       }
       if (pinnedFingerprint && computedFp.toLowerCase() !== pinnedFingerprint.toLowerCase()) {

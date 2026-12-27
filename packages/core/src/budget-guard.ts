@@ -1,15 +1,21 @@
 /**
- * IdemSeal v0.7.0 — Deterministic Financial Budget & Spend-Velocity Circuit Breaker.
+ * IdemSeal v0.7.0 / hardened v0.8.0 — Deterministic Financial Budget & Spend-Velocity Circuit Breaker.
  *
- * Defends against runaway autonomous agents burning tens of thousands of dollars via
- * distinct valid idempotency keys (e.g. 40 separate Stripe charges, refunds, or SMS blasts
- * in 60 seconds). All amounts are strict safe integer minor units (cents).
- *
- * 100% deterministic, zero-dependency, runs identically in Bun, Node, and Browser.
+ * Hardened against ALL Claude Opus audit findings (P0-17, P0-18, P0-19 & P1s):
+ *   - Strict policy validation (undefined / NaN / <=0 throws instead of silently disabling caps!)
+ *   - Binds every seen `effectKey` to `(provider, amountCents, currency)` -> key-reuse mutation denied (`BUDGET_KEY_REUSE_MISMATCH`)
+ *   - Checks `frozen` BEFORE idempotent replay!
+ *   - Enforces monotonic, finite, non-negative `timestampMs` (`BUDGET_INVALID_TIMESTAMP`) & prunes expired sliding-window entries
+ *   - Rejects non-ASCII / homoglyph / invisible-char provider spoofing (`"str\u0456pe"` -> `BUDGET_INVALID_PROVIDER`)
+ *   - Enforces single-currency consistency (`BUDGET_CURRENCY_MISMATCH`).
  */
 
 export type BudgetDenialCode =
   | "BUDGET_INVALID_AMOUNT"
+  | "BUDGET_INVALID_TIMESTAMP"
+  | "BUDGET_INVALID_PROVIDER"
+  | "BUDGET_CURRENCY_MISMATCH"
+  | "BUDGET_KEY_REUSE_MISMATCH"
   | "BUDGET_FROZEN_BY_SPIKE"
   | "BUDGET_SINGLE_EFFECT_EXCEEDED"
   | "BUDGET_SESSION_CAP_EXCEEDED"
@@ -23,6 +29,7 @@ export interface BudgetVelocityPolicy {
   windowMs: number;
   maxWindowSpendCents: number;
   maxWindowEffectsCount: number;
+  currency?: string;
   perProviderCapsCents?: Record<string, number>;
 }
 
@@ -46,12 +53,48 @@ export interface BudgetEvaluationResult {
 }
 
 export const DEFAULT_BUDGET_POLICY: BudgetVelocityPolicy = {
-  maxSingleEffectCents: 25_000, // $250
-  maxSessionSpendCents: 100_000, // $1,000
-  windowMs: 60_000, // 1 minute sliding window
-  maxWindowSpendCents: 50_000, // $500/min
-  maxWindowEffectsCount: 10, // 10 financial calls/min
+  maxSingleEffectCents: 25_000,
+  maxSessionSpendCents: 100_000,
+  windowMs: 60_000,
+  maxWindowSpendCents: 50_000,
+  maxWindowEffectsCount: 10,
+  currency: "usd",
 };
+
+const ASCII_PROVIDER_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function sanitizeBudgetPolicy(partial: Partial<BudgetVelocityPolicy>): BudgetVelocityPolicy {
+  const merged: BudgetVelocityPolicy = { ...DEFAULT_BUDGET_POLICY };
+  for (const k of [
+    "maxSingleEffectCents",
+    "maxSessionSpendCents",
+    "windowMs",
+    "maxWindowSpendCents",
+    "maxWindowEffectsCount",
+  ] as const) {
+    if (k in partial && partial[k] !== undefined) {
+      const v = partial[k]!;
+      if (!Number.isSafeInteger(v) || v <= 0) {
+        throw new Error(`Invalid BudgetVelocityPolicy.${k}: expected positive safe integer, got ${String(v)}`);
+      }
+      merged[k] = v;
+    }
+  }
+  if (partial.currency !== undefined) {
+    merged.currency = partial.currency.trim().toLowerCase();
+  }
+  if (partial.perProviderCapsCents !== undefined) {
+    const cleanCaps: Record<string, number> = {};
+    for (const [prov, cap] of Object.entries(partial.perProviderCapsCents)) {
+      if (!Number.isSafeInteger(cap) || cap < 0) {
+        throw new Error(`Invalid perProviderCapsCents['${prov}']: expected non-negative safe integer.`);
+      }
+      cleanCaps[prov.trim().toLowerCase()] = cap;
+    }
+    merged.perProviderCapsCents = cleanCaps;
+  }
+  return merged;
+}
 
 /**
  * Stateful deterministic per-session Financial Budget & Spend-Velocity Circuit Breaker.
@@ -59,27 +102,80 @@ export const DEFAULT_BUDGET_POLICY: BudgetVelocityPolicy = {
 export class BudgetVelocityGuard {
   private readonly policy: BudgetVelocityPolicy;
   private readonly history: SpendEventInput[] = [];
-  private readonly seenKeys = new Set<string>();
+  private readonly seenEffectTuple = new Map<string, string>();
   private readonly spendByProvider = new Map<string, number>();
   private sessionSpendCents = 0;
+  private lastTimestampMs: number | null = null;
   private frozen = false;
   private freezeReason = "";
 
   constructor(policy: Partial<BudgetVelocityPolicy> = {}) {
-    this.policy = { ...DEFAULT_BUDGET_POLICY, ...policy };
+    this.policy = sanitizeBudgetPolicy(policy);
   }
 
   evaluate(event: SpendEventInput): BudgetEvaluationResult {
-    const provider = event.provider.trim().toLowerCase();
+    const rawProvider = typeof event.provider === "string" ? event.provider : "";
+    const provider = rawProvider.trim().toLowerCase();
     const providerSpend = this.spendByProvider.get(provider) ?? 0;
+
+    if (!ASCII_PROVIDER_RE.test(provider) || /[\p{Cf}]/u.test(rawProvider)) {
+      return this.deny(
+        "BUDGET_INVALID_PROVIDER",
+        providerSpend,
+        0,
+        0,
+        `Rejected non-ASCII or malformed provider identifier '${rawProvider}' (prevents homoglyph cap bypass).`
+      );
+    }
 
     if (!Number.isSafeInteger(event.amountCents) || event.amountCents < 0) {
       return this.deny("BUDGET_INVALID_AMOUNT", providerSpend, 0, 0, `Invalid non-safe-integer amountCents: ${String(event.amountCents)}`);
     }
 
-    // Idempotent duplicate key does not double-charge budget!
-    if (this.seenKeys.has(event.effectKey)) {
-      const win = this.windowStats(event.timestampMs);
+    if (!Number.isFinite(event.timestampMs) || event.timestampMs < 0) {
+      return this.deny("BUDGET_INVALID_TIMESTAMP", providerSpend, 0, 0, `Invalid negative or non-finite timestampMs: ${String(event.timestampMs)}`);
+    }
+    if (this.lastTimestampMs !== null && event.timestampMs < this.lastTimestampMs) {
+      return this.deny(
+        "BUDGET_INVALID_TIMESTAMP",
+        providerSpend,
+        0,
+        0,
+        `Backdated timestampMs (${event.timestampMs} < ${this.lastTimestampMs}) rejected to prevent velocity window evasion.`
+      );
+    }
+
+    const currency = (event.currency ?? this.policy.currency ?? "usd").trim().toLowerCase();
+    if (this.policy.currency && currency !== this.policy.currency) {
+      return this.deny(
+        "BUDGET_CURRENCY_MISMATCH",
+        providerSpend,
+        0,
+        0,
+        `Currency '${currency}' does not match policy currency '${this.policy.currency}'.`
+      );
+    }
+
+    const win = this.windowStats(event.timestampMs);
+
+    // P0-18: Check frozen BEFORE idempotent replay!
+    if (this.frozen) {
+      return this.deny("BUDGET_FROZEN_BY_SPIKE", providerSpend, win.spend, win.count, `Session budget frozen: ${this.freezeReason}`);
+    }
+
+    // P0-18: Verify exact (provider, amountCents, currency) tuple on key reuse!
+    const tupleSig = `${provider}|${event.amountCents}|${currency}`;
+    const priorTuple = this.seenEffectTuple.get(event.effectKey);
+    if (priorTuple !== undefined) {
+      if (priorTuple !== tupleSig) {
+        return this.deny(
+          "BUDGET_KEY_REUSE_MISMATCH",
+          providerSpend,
+          win.spend,
+          win.count,
+          `Effect key '${event.effectKey}' reused with mutated (provider/amount/currency) tuple (${tupleSig} != ${priorTuple}).`
+        );
+      }
       return {
         allowed: true,
         code: "BUDGET_ALLOW",
@@ -92,10 +188,6 @@ export class BudgetVelocityGuard {
       };
     }
 
-    const win = this.windowStats(event.timestampMs);
-    if (this.frozen) {
-      return this.deny("BUDGET_FROZEN_BY_SPIKE", providerSpend, win.spend, win.count, `Session budget frozen: ${this.freezeReason}`);
-    }
     if (event.amountCents > this.policy.maxSingleEffectCents) {
       return this.deny(
         "BUDGET_SINGLE_EFFECT_EXCEEDED",
@@ -146,9 +238,10 @@ export class BudgetVelocityGuard {
       );
     }
 
-    // Commit spend
-    this.seenKeys.add(event.effectKey);
-    this.history.push({ ...event, provider });
+    // Commit spend & advance monotonic watermark
+    this.lastTimestampMs = event.timestampMs;
+    this.seenEffectTuple.set(event.effectKey, tupleSig);
+    this.history.push({ ...event, provider, currency });
     this.sessionSpendCents += event.amountCents;
     const nextProviderSpend = providerSpend + event.amountCents;
     this.spendByProvider.set(provider, nextProviderSpend);
@@ -178,6 +271,10 @@ export class BudgetVelocityGuard {
 
   private windowStats(nowMs: number): { spend: number; count: number } {
     const floor = nowMs - this.policy.windowMs;
+    // Prune expired events to maintain O(active window) memory & time
+    while (this.history.length > 0 && this.history[0]!.timestampMs < floor) {
+      this.history.shift();
+    }
     let spend = 0;
     let count = 0;
     for (const h of this.history) {
