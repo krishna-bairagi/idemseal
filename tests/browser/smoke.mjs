@@ -35,6 +35,8 @@ try {
   await page.getByText(/SCHEMA_400_POISON/i).first().waitFor({ state: "visible" });
   await page.getByRole("button", { name: /Fire HTTP 504 Timeout/i }).click();
   await page.getByText(/LOCK_AMBIGUOUS_RECONCILE/i).first().waitFor({ state: "visible" });
+  await page.getByRole("button", { name: /Fire \$300 Over-Cap/i }).click();
+  await page.getByText(/BUDGET_SINGLE_EFFECT_EXCEEDED/i).first().waitFor({ state: "visible" });
 
   // Exercise WYSIWYS Tamper Lab tab
   await page.getByRole("tab", { name: /WYSIWYS Tamper Lab/i }).click();

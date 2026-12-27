@@ -1,4 +1,5 @@
 import {
+  BudgetVelocityGuard,
   RetryCircuitBreaker,
   hmacSha256Hex,
   parseRetryAfterMs,
@@ -157,9 +158,40 @@ export function webhookTab(): HTMLElement {
     }, "ghost"),
   );
 
+  let budget = new BudgetVelocityGuard({
+    maxSingleEffectCents: 20_000,
+    maxSessionSpendCents: 50_000,
+    windowMs: 60_000,
+    maxWindowSpendCents: 30_000,
+    maxWindowEffectsCount: 3,
+  });
+  let budgetSeq = 0;
+  const budgetOut = div("stack");
+  function renderBudget(headline = "Budget breaker armed ($0/$500 session, $300/min velocity cap).", tone: "" | "green" | "amber" | "red" = "green") {
+    budgetOut.replaceChildren(div("row", tag(headline, tone)));
+  }
+  const budgetBtns = div("row",
+    button("Charge $150 Stripe (v0.7)", () => {
+      budgetSeq += 1;
+      const r = budget.evaluate({ effectKey: `eff_ch_${budgetSeq}`, provider: "stripe", amountCents: 15_000, timestampMs: 1000 + budgetSeq * 1000 });
+      renderBudget(`${r.code} · session=$${(r.sessionSpendCents / 100).toFixed(0)} · window=$${(r.windowSpendCents / 100).toFixed(0)} (${r.reason})`, r.allowed ? "green" : "red");
+    }, "primary", "shield"),
+    button("Fire $300 Over-Cap", () => {
+      budgetSeq += 1;
+      const r = budget.evaluate({ effectKey: `eff_big_${budgetSeq}`, provider: "stripe", amountCents: 30_000, timestampMs: 1000 + budgetSeq * 1000 });
+      renderBudget(`${r.code} · ${r.reason}`, r.allowed ? "green" : "red");
+    }, "warn", "bolt"),
+    button("Reset Budget", () => {
+      budget = new BudgetVelocityGuard({ maxSingleEffectCents: 20_000, maxSessionSpendCents: 50_000, windowMs: 60_000, maxWindowSpendCents: 30_000, maxWindowEffectsCount: 3 });
+      budgetSeq = 0;
+      renderBudget();
+    }, "ghost"),
+  );
+
   void evaluateWebhook();
   evaluateRetryAfter();
   renderDlq();
+  renderBudget();
 
   return div("stack",
     el("section", "card",
@@ -180,5 +212,10 @@ export function webhookTab(): HTMLElement {
       div("row", icon("shield", 18), el("h2", "", "Poison-Pill DLQ & Runaway-Retry Circuit Breaker (v0.6.0)")),
       el("p", "", "Quarantines non-retryable 400/401/403/409 poison pills on attempt #1, locks 504 timeouts for read-back, and bounds exponential backoff + session retry budgets."),
       dlqBtns,
-      dlqOut));
+      dlqOut),
+    el("section", "card",
+      div("row", icon("bolt", 18), el("h2", "", "Financial Budget & Spend-Velocity Breaker (v0.7.0)")),
+      el("p", "", "Caps single-effect, sliding-window spend velocity, and per-session financial burn across distinct valid idempotency keys."),
+      budgetBtns,
+      budgetOut));
 }
