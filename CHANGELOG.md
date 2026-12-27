@@ -2,6 +2,12 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.3.0] — 2026-12-28
+
+### Crash-Durable Persistent SQLite WAL Guard Store (P1-IS4)
+- **Pluggable `IdemSealGuardStore` & `SqliteGuardStore`:** Added `IdemSealGuardStore` / `InMemoryGuardStore` in `@idemseal/core` and crash-durable SQLite WAL `SqliteGuardStore` in `@idemseal/daemon` preserving settled idempotency replays, atomic cross-process in-flight leases, and permanent pre-dispatch payload-drift bindings across restarts.
+- **Tests:** Added `tests/e2e/v130_sqlite_guard_store.test.ts` (`65/65` tests passing).
+
 ## [1.2.0] — 2026-12-28
 
 ### Red-Team Hardening of `createIdemSealGuard` (Claude Opus Audit — P0-IS1, P1-IS2..IS5)

@@ -46,6 +46,58 @@ export interface GuardedEffectOutcome<TResult> {
   budget: BudgetEvaluationResult;
 }
 
+export interface GuardSettledRecord {
+  payloadSha256: string;
+  idempotencyKey: string;
+  data: unknown;
+  budget: BudgetEvaluationResult;
+}
+
+/**
+ * Pluggable persistence backend for `createIdemSealGuard` (in-memory default or
+ * crash-durable SQLite WAL `SqliteGuardStore` / Redis `SET NX` in production).
+ */
+export interface IdemSealGuardStore {
+  getBoundPayload(effectKey: string): string | undefined | Promise<string | undefined>;
+  bindPayload(effectKey: string, payloadSha256: string): void | Promise<void>;
+  acquireInFlight(effectKey: string, payloadSha256: string): boolean | Promise<boolean>;
+  releaseInFlight(effectKey: string): void | Promise<void>;
+  getSettled(effectKey: string): GuardSettledRecord | undefined | Promise<GuardSettledRecord | undefined>;
+  setSettled(effectKey: string, record: GuardSettledRecord): void | Promise<void>;
+}
+
+export class InMemoryGuardStore implements IdemSealGuardStore {
+  private readonly boundPayloads = new Map<string, string>();
+  private readonly settled = new Map<string, GuardSettledRecord>();
+  private readonly inFlight = new Map<string, string>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = 10_000) {
+    this.maxEntries = maxEntries;
+  }
+
+  getBoundPayload(effectKey: string): string | undefined {
+    return this.boundPayloads.get(effectKey);
+  }
+  bindPayload(effectKey: string, payloadSha256: string): void {
+    setBounded(this.boundPayloads, effectKey, payloadSha256, this.maxEntries);
+  }
+  acquireInFlight(effectKey: string, payloadSha256: string): boolean {
+    if (this.inFlight.has(effectKey)) return false;
+    this.inFlight.set(effectKey, payloadSha256);
+    return true;
+  }
+  releaseInFlight(effectKey: string): void {
+    this.inFlight.delete(effectKey);
+  }
+  getSettled(effectKey: string): GuardSettledRecord | undefined {
+    return this.settled.get(effectKey);
+  }
+  setSettled(effectKey: string, record: GuardSettledRecord): void {
+    setBounded(this.settled, effectKey, record, this.maxEntries);
+  }
+}
+
 export interface IdemSealGuardOptions {
   budgetPolicy?: Partial<BudgetVelocityPolicy>;
   retryPolicy?: Partial<RetryPolicyConfig>;
@@ -54,6 +106,8 @@ export interface IdemSealGuardOptions {
   maxClockSkewMs?: number;
   /** Maximum cached settled/bound keys retained in memory (default: 10,000). */
   maxEntries?: number;
+  /** Optional pluggable persistent store (e.g. `SqliteGuardStore` from `@idemseal/daemon`). */
+  store?: IdemSealGuardStore;
 }
 
 export interface IdemSealGuard {
@@ -79,14 +133,7 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
       ? opts.maxClockSkewMs
       : 5_000;
   const maxEntries = Number.isInteger(opts.maxEntries) && (opts.maxEntries ?? 0) > 0 ? opts.maxEntries! : 10_000;
-
-  // P0-IS1: Permanent binding of effectKey -> payloadSha256 recorded BEFORE execute() and NEVER cleared on failure!
-  const boundPayloads = new Map<string, string>();
-  const settled = new Map<
-    string,
-    { payloadSha256: string; idempotencyKey: string; data: unknown; budget: BudgetEvaluationResult }
-  >();
-  const inFlight = new Map<string, string>();
+  const store: IdemSealGuardStore = opts.store ?? new InMemoryGuardStore(maxEntries);
 
   return {
     budgetGuard,
@@ -106,8 +153,8 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
       // P0-IS1: Mix payloadSha256 into Idempotency-Key so upstream providers also reject mutated retries!
       const idempotencyKey = `is_${(await sha256Hex(`${req.provider}:${req.operation}:${req.effectKey}:${payloadSha256}`)).slice(0, 32)}`;
 
-      // P0-IS1: Check payload drift against boundPayloads BEFORE in-flight/settled checks (catches post-failure mutation!)
-      const previouslyBound = boundPayloads.get(req.effectKey);
+      // P0-IS1: Check payload drift against persistent boundPayloads BEFORE in-flight/settled checks!
+      const previouslyBound = await store.getBoundPayload(req.effectKey);
       if (previouslyBound !== undefined && previouslyBound !== payloadSha256) {
         throw new IdemSealBlockedError(
           "PAYLOAD_DRIFT_CONFLICT",
@@ -116,15 +163,7 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         );
       }
 
-      if (inFlight.has(req.effectKey)) {
-        throw new IdemSealBlockedError(
-          "IN_FLIGHT_CONFLICT",
-          `Effect '${req.effectKey}' is already executing concurrently (fail-closed duplicate lease rejected).`,
-          { effectKey: req.effectKey }
-        );
-      }
-
-      const existing = settled.get(req.effectKey);
+      const existing = await store.getSettled(req.effectKey);
       if (existing) {
         return {
           replayed: true,
@@ -152,40 +191,51 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         nowMs = req.timestampMs;
       }
 
-      const amountCents = req.amountCents ?? 0;
-      const budget = budgetGuard.evaluate({
-        effectKey: req.effectKey,
-        provider: req.provider,
-        amountCents,
-        currency: req.currency,
-        timestampMs: nowMs,
-      });
-      if (!budget.allowed) {
-        throw new IdemSealBlockedError(budget.code, budget.reason, { budget });
+      const acquired = await store.acquireInFlight(req.effectKey, payloadSha256);
+      if (!acquired) {
+        throw new IdemSealBlockedError(
+          "IN_FLIGHT_CONFLICT",
+          `Effect '${req.effectKey}' is already executing concurrently (fail-closed duplicate lease rejected).`,
+          { effectKey: req.effectKey }
+        );
       }
 
-      // Bind payload permanently BEFORE dispatch!
-      setBounded(boundPayloads, req.effectKey, payloadSha256, maxEntries);
-      inFlight.set(req.effectKey, payloadSha256);
+      let budget: BudgetEvaluationResult;
       let res: { statusCode: number; data: TResult; retryAfterMs?: number };
       try {
-        res = await req.execute(idempotencyKey);
-      } catch (err) {
-        // P1-IS5: Safe formatting even on non-Error throws (`throw null`)
-        const msg = String((err as { message?: unknown } | null)?.message ?? err);
-        const dlqDecision = retryBreaker.recordFailure({
+        const amountCents = req.amountCents ?? 0;
+        budget = budgetGuard.evaluate({
           effectKey: req.effectKey,
           provider: req.provider,
-          operation: req.operation,
-          statusCode: 504,
+          amountCents,
+          currency: req.currency,
+          timestampMs: nowMs,
         });
-        throw new IdemSealBlockedError(
-          dlqDecision.action,
-          `Ambiguous transport failure (${msg}): ${dlqDecision.reason}`,
-          { dlqDecision }
-        );
+        if (!budget.allowed) {
+          throw new IdemSealBlockedError(budget.code, budget.reason, { budget });
+        }
+
+        // Bind payload permanently BEFORE dispatch!
+        await store.bindPayload(req.effectKey, payloadSha256);
+        try {
+          res = await req.execute(idempotencyKey);
+        } catch (err) {
+          // P1-IS5: Safe formatting even on non-Error throws (`throw null`)
+          const msg = String((err as { message?: unknown } | null)?.message ?? err);
+          const dlqDecision = retryBreaker.recordFailure({
+            effectKey: req.effectKey,
+            provider: req.provider,
+            operation: req.operation,
+            statusCode: 504,
+          });
+          throw new IdemSealBlockedError(
+            dlqDecision.action,
+            `Ambiguous transport failure (${msg}): ${dlqDecision.reason}`,
+            { dlqDecision }
+          );
+        }
       } finally {
-        inFlight.delete(req.effectKey);
+        await store.releaseInFlight(req.effectKey);
       }
 
       // P1-IS3: Strict integer 2xx check — non-numeric/undefined/3xx/4xx/5xx NEVER cached as settled success!
@@ -206,17 +256,12 @@ export function createIdemSealGuard(opts: IdemSealGuardOptions = {}): IdemSealGu
         );
       }
 
-      setBounded(
-        settled,
-        req.effectKey,
-        {
-          payloadSha256,
-          idempotencyKey,
-          data: res.data,
-          budget,
-        },
-        maxEntries
-      );
+      await store.setSettled(req.effectKey, {
+        payloadSha256,
+        idempotencyKey,
+        data: res.data,
+        budget,
+      });
 
       return {
         replayed: false,
