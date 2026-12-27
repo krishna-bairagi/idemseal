@@ -1,6 +1,6 @@
 {
   "name": "@idemseal/cli",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "bin": {
     "idemseal": "./src/index.ts"
@@ -8,5 +8,15 @@
   "dependencies": {
     "@idemseal/core": "workspace:*",
     "@idemseal/daemon": "workspace:*"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/krishna-bairagi/idemseal.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/krishna-bairagi/idemseal/issues"
   }
 }

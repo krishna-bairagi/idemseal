@@ -1,10 +1,25 @@
 {
   "name": "@idemseal/core",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "license": "Apache-2.0",
+  "homepage": "https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/krishna-bairagi/idemseal.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/krishna-bairagi/idemseal/issues"
+  },
+  "description": "Zero-dependency SaaS side-effect idempotency FSM, RFC 8785 business-tuple dedup, HMAC webhook reconciler, poison-pill DLQ circuit breaker, Escrow Outbox & LIFO saga engine.",
+  "files": [
+    "src",
+    "README.md"
+  ]
 }
