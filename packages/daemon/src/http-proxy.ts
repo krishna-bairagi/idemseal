@@ -1,9 +1,14 @@
-import type {
-  IdemSealEngine,
-  ProviderDispatchResponse,
-  ProviderExecutor,
-  ReadBackProbeResult,
-  SignedWysiwysApproval,
+import {
+  parseRetryAfterMs,
+  verifyProviderWebhookSignature,
+  WebhookReconciler,
+  type IdemSealEngine,
+  type LedgerStore,
+  type ProviderDispatchResponse,
+  type ProviderExecutor,
+  type ReadBackProbeResult,
+  type SignedWysiwysApproval,
+  type WebhookProviderKind,
 } from "@idemseal/core";
 
 export interface HttpRouteMapping {
@@ -81,7 +86,13 @@ export class LiveHttpProviderExecutor implements ProviderExecutor {
         return { status: "AMBIGUOUS_TIMEOUT", errorMessage: `Upstream returned HTTP ${resp.status} (outcome ambiguous).` };
       }
       if (resp.status === 429 || resp.status === 503) {
-        return { status: "FAILED_RETRYABLE", errorMessage: `Upstream returned retryable HTTP ${resp.status}.` };
+        const retryAfterMs = parseRetryAfterMs(resp.headers.get("retry-after"));
+        const suffix = retryAfterMs !== null ? ` retry_after_ms=${retryAfterMs}` : "";
+        return {
+          status: "FAILED_RETRYABLE",
+          errorMessage: `Upstream returned retryable HTTP ${resp.status}.${suffix}`,
+          result: retryAfterMs !== null ? { retryAfterMs, httpStatus: resp.status } : { httpStatus: resp.status },
+        };
       }
       if (resp.status >= 400) {
         const text = await resp.text().catch(() => "");
@@ -130,24 +141,32 @@ export interface HttpProxyOptions {
   port?: number;
   host?: string;
   routes?: HttpRouteMapping[];
+  /** Optional LedgerStore + per-provider webhook signing secrets for `/_idemseal/webhooks/:provider`. */
+  store?: LedgerStore;
+  webhookSecrets?: Partial<Record<WebhookProviderKind, string>>;
+  webhookToleranceSec?: number;
 }
 
 /**
  * Local Loopback HTTP Side-Effect Reverse Proxy (`127.0.0.1:7662`):
  * Sits in front of Stripe/Shopify/Resend/Slack API calls from any agent framework (LangGraph, CrewAI,
  * OpenAI Agents SDK, Claude Code curl) and enforces deterministic business-tuple dedup, 409 drift blocks,
- * 504 UNKNOWN_AMBIGUOUS locking, Deferred Escrow Outbox (HTTP 202), and WYSIWYS approvals!
+ * 504 UNKNOWN_AMBIGUOUS locking, Deferred Escrow Outbox (HTTP 202), WYSIWYS approvals,
+ * RFC 9110 Retry-After 429 cooldown shielding, and cryptographic HMAC-SHA256 webhook reconciliation!
  */
 export class IdemSealHttpProxy {
   private server: ReturnType<typeof Bun.serve> | null = null;
   private boundPort = 0;
   private readonly routes: HttpRouteMapping[];
+  private readonly reconciler: WebhookReconciler | null;
+  private readonly cooldownByRoute = new Map<string, number>();
 
   constructor(
     private readonly engine: IdemSealEngine,
     private readonly opts: HttpProxyOptions = {}
   ) {
     this.routes = opts.routes ?? DEFAULT_HTTP_ROUTES;
+    this.reconciler = opts.store ? new WebhookReconciler(opts.store) : null;
   }
 
   get port(): number {
@@ -180,16 +199,79 @@ export class IdemSealHttpProxy {
       status,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "X-IdemSeal-Proxy": "v0.2.0",
+        "X-IdemSeal-Proxy": "v0.3.0",
         ...extraHeaders,
       },
     });
   }
 
+  private async handleWebhook(req: Request, providerRaw: string): Promise<Response> {
+    const provider = providerRaw.toLowerCase() as WebhookProviderKind;
+    if (provider !== "stripe" && provider !== "github" && provider !== "linear" && provider !== "generic") {
+      return this.json({ ok: false, error: `Unsupported webhook provider: ${providerRaw}` }, 404);
+    }
+    if (!this.reconciler) {
+      return this.json({ ok: false, error: "Webhook reconciliation disabled: no LedgerStore wired into proxy." }, 503);
+    }
+    const secret = this.opts.webhookSecrets?.[provider];
+    if (!secret) {
+      return this.json({ ok: false, error: `No signing secret configured for provider ${provider} (fail-closed).` }, 401);
+    }
+
+    const rawBody = await req.text();
+    const headerMap: Record<string, string | undefined> = {};
+    req.headers.forEach((value, key) => {
+      headerMap[key] = value;
+    });
+    const sigRes = await verifyProviderWebhookSignature(provider, rawBody, headerMap, secret, {
+      toleranceSec: this.opts.webhookToleranceSec ?? 300,
+    });
+    if (!sigRes.valid) {
+      return this.json({ ok: false, error: sigRes.reason, provider }, 401);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return this.json({ ok: false, error: "Webhook body must be a JSON object." }, 400);
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return this.json({ ok: false, error: "Invalid JSON webhook payload." }, 400);
+    }
+
+    const dataObj = (body.data as Record<string, unknown> | undefined)?.object as Record<string, unknown> | undefined;
+    const metaObj = (dataObj?.metadata ?? body.metadata) as Record<string, unknown> | undefined;
+    const eventId = String(body.id ?? body.event_id ?? "").trim();
+    const effectKey = String(body.effectKey ?? body.idemseal_effect_key ?? metaObj?.idemseal_effect_key ?? "").trim();
+    if (!eventId || !effectKey) {
+      return this.json({ ok: false, error: "Webhook payload missing required event id or idemseal_effect_key." }, 400);
+    }
+
+    const eventType = String(body.type ?? body.event ?? "").toLowerCase();
+    const failed = eventType.includes("failed") || eventType.includes("canceled") || body.outcome === "FAILED_RETRYABLE";
+    const providerRefId = String(dataObj?.id ?? body.providerRefId ?? eventId);
+    const rec = this.reconciler.reconcile({
+      provider,
+      eventId,
+      effectKey,
+      outcome: failed ? "FAILED_RETRYABLE" : "COMMITTED",
+      providerRefId,
+      result: dataObj ?? body,
+    });
+    const status = rec.status === "EFFECT_NOT_FOUND" ? 404 : rec.status === "CAS_CONFLICT" ? 409 : 200;
+    return this.json({ ok: status === 200, ...rec }, status);
+  }
+
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/_idemseal/health" && req.method === "GET") {
-      return this.json({ ok: true, service: "idemseal-http-proxy", version: "0.2.0" }, 200);
+      return this.json({ ok: true, service: "idemseal-http-proxy", version: "0.3.0" }, 200);
+    }
+    if (url.pathname.startsWith("/_idemseal/webhooks/") && req.method === "POST") {
+      const providerRaw = url.pathname.slice("/_idemseal/webhooks/".length).split("/")[0] ?? "";
+      return this.handleWebhook(req, providerRaw);
     }
 
     const matched = this.routes.find(
@@ -197,6 +279,22 @@ export class IdemSealHttpProxy {
     );
     if (!matched) {
       return this.json({ error: `Unmapped route ${req.method} ${url.pathname} (fail-closed).` }, 404);
+    }
+
+    const routeKey = `${matched.provider}:${matched.operation}`;
+    const cooldownUntil = this.cooldownByRoute.get(routeKey);
+    if (cooldownUntil && Date.now() < cooldownUntil) {
+      const remainingSec = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      return this.json(
+        {
+          ok: false,
+          idemseal: "COOLDOWN_ACTIVE",
+          error: `Upstream ${routeKey} rate-limit cooldown active (${remainingSec}s remaining).`,
+          retryAfterSec: remainingSec,
+        },
+        429,
+        { "Retry-After": String(remainingSec), "X-IdemSeal-Status": "COOLDOWN_ACTIVE" }
+      );
     }
 
     let args: Record<string, unknown>;
@@ -268,6 +366,19 @@ export class IdemSealHttpProxy {
     }
     if (outcome.kind === "UNKNOWN_AMBIGUOUS_LOCKED") {
       return this.json({ ok: false, idemseal: outcome.kind, effectKey: outcome.effectKey, error: outcome.message }, 504, headers);
+    }
+    const retryMatch = /retry_after_ms=(\d+)/.exec(outcome.message);
+    if (retryMatch) {
+      const retryMs = Number(retryMatch[1]);
+      if (Number.isFinite(retryMs) && retryMs > 0) {
+        this.cooldownByRoute.set(routeKey, Date.now() + retryMs);
+        const retrySec = Math.max(1, Math.ceil(retryMs / 1000));
+        return this.json(
+          { ok: false, idemseal: outcome.kind, effectKey: outcome.effectKey, error: outcome.message, retryAfterSec: retrySec },
+          429,
+          { ...headers, "Retry-After": String(retrySec) }
+        );
+      }
     }
     return this.json({ ok: false, idemseal: outcome.kind, effectKey: outcome.effectKey, error: outcome.message }, 422, headers);
   }

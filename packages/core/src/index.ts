@@ -8,6 +8,7 @@ export * from "./sarif.ts";
 export * from "./chaos-world.ts";
 export * from "./quartet.ts";
 export * from "./replay.ts";
+export * from "./webhook-reconciler.ts";
 
 export { ManifestRegistry as ProviderManifestRegistry } from "./manifests.ts";
 export { deriveEffectIdentity as computeEffectIdentity } from "./canonical.ts";
