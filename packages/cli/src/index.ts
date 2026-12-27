@@ -33,7 +33,8 @@ import {
   SqliteLedgerStore,
 } from "@idemseal/daemon";
 
-const BOOLEAN_FLAGS = new Set(["json", "strict", "help", "force", "demo"]);
+const VERSION = "1.0.0";
+const BOOLEAN_FLAGS = new Set(["json", "strict", "help", "force", "demo", "version"]);
 
 function parseBoolString(v: string): boolean | string {
   if (v === "true" || v === "1") return true;
@@ -83,7 +84,7 @@ function isDemoMode(flags: Record<string, string | boolean>): boolean {
 }
 
 function printHelp(): void {
-  console.log(`IdemSeal v0.2.0 — External Side-Effect Idempotency, 504 Reconciliation & Saga Escrow Airlock
+  console.log(`IdemSeal v${VERSION} — External Side-Effect Idempotency, 504 Reconciliation & Saga Escrow Airlock
 
 Usage:
   idemseal demo                                Run split-screen Unprotected Agent vs IdemSeal Chaos Demo (<1s)
@@ -96,6 +97,10 @@ Usage:
                                                Start real loopback HTTP Side-Effect Reverse Proxy
   idemseal replay [--threshold <cents>] [--provider stripe] [--operation refunds.create]
                                                Replay historical SQLite WAL ledger against stricter policy rules
+  idemseal dlq-eval <failures.json> [--sarif <f>] [--json]
+                                               Evaluate Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker
+  idemseal budget-eval <spend.json> [--sarif <f>] [--json]
+                                               Evaluate Financial Budget & Spend-Velocity Circuit Breaker
   idemseal quartet verify <bundle.json> --idemseal-fp <64hex> [--shroudkey-fp ...] [--alibilock-fp ...] [--rowlatch-fp ...]
                                                Offline verify 4-Quadrant ShroudKey+AlibiLock+RowLatch+IdemSeal Ed25519 bundle
   idemseal check <tools.json...> [--sarif <f>] [--strict]
@@ -107,6 +112,7 @@ Usage:
   idemseal receipt verify-chain                Verify the full SQLite hash-chained receipt ledger
   idemseal studio [--port 7661] [--demo]       Launch authenticated Local Live Web Studio + SSE
   idemseal doctor                              Run 6-point environment & key-isolation diagnostics
+  idemseal --version                           Print IdemSeal version (${VERSION})
 `);
 }
 
@@ -117,7 +123,7 @@ async function cmdDemo(): Promise<number> {
   const store = await SqliteLedgerStore.open(demoDir);
 
   try {
-    console.log("\n=== IdemSeal v0.1.0 — Split-Screen External Side-Effect Chaos Demo ===\n");
+    console.log(`\n=== IdemSeal v${VERSION} — Split-Screen External Side-Effect Chaos Demo ===\n`);
 
     const r1 = await runSplitScreenChaosDemo("504-paraphrased-retry");
     console.log("[1] 504-After-Commit + Paraphrased LLM Retry");
@@ -253,6 +259,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const cmd = positional[0];
   const cwd = process.cwd();
 
+  if (flags.version === true || cmd === "-v" || cmd === "--version") {
+    console.log(VERSION);
+    return 0;
+  }
   if (!cmd || cmd === "help" || flags.help === true) {
     printHelp();
     return 0;
@@ -282,7 +292,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (typeof flags.sarif === "string") {
       const sarifOut = resolve(cwd, flags.sarif);
       mkdirSync(dirname(sarifOut), { recursive: true });
-      writeFileSync(sarifOut, JSON.stringify(buildBudgetGuardSarif(evaluations, file, "0.9.0"), null, 2) + "\n", "utf8");
+      writeFileSync(sarifOut, JSON.stringify(buildBudgetGuardSarif(evaluations, file, VERSION), null, 2) + "\n", "utf8");
       console.log(`Wrote SARIF 2.1.0 report to ${flags.sarif}`);
     }
     if (flags.json === true) {
@@ -318,7 +328,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (typeof flags.sarif === "string") {
       const sarifOut = resolve(cwd, flags.sarif);
       mkdirSync(dirname(sarifOut), { recursive: true });
-      writeFileSync(sarifOut, JSON.stringify(buildDlqQuarantineSarif(decisions, file, "0.9.0"), null, 2) + "\n", "utf8");
+      writeFileSync(sarifOut, JSON.stringify(buildDlqQuarantineSarif(decisions, file, VERSION), null, 2) + "\n", "utf8");
       console.log(`Wrote SARIF 2.1.0 report to ${flags.sarif}`);
     }
     if (flags.json === true) {

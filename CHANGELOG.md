@@ -2,6 +2,12 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.0.0] — 2026-12-28
+
+### General Availability (`v1.0.0` GA — 5-Plane Autonomous Agent Safety Quintet)
+- **Stable SemVer v1.0.0 Public API:** Locked `@idemseal/core` public API contract (`tests/e2e/v100_ga_contract.test.ts`, `62/62` tests passing) and added `idemseal --version` (`1.0.0`) with updated CLI help & demo banners.
+- **Complete Feature Set:** RFC 8785 JCS business-tuple identity, 13-state write-ahead SQLite WAL CAS ledger, live loopback HTTP reverse proxy, Stripe/GitHub/Linear HMAC-SHA256 webhook reconciliation + RFC 9110 `Retry-After` cooldown shielding, Deferred Escrow Outbox, LIFO saga compensation, hardened DLQ & financial spend-velocity circuit breakers with OASIS SARIF 2.1.0, Quartet verifier, SLSA Build Provenance releases, and live Vercel playground.
+
 ## [0.9.0] — 2026-12-28
 
 ### Unified OASIS SARIF 2.1.0 & GitHub PR Code Scanning
