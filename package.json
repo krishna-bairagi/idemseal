@@ -15,7 +15,8 @@
     "build:studio": "bun build apps/studio/src/main.ts --outdir apps/studio/public --target browser --minify",
     "build": "bun run build:cli && bun run build:playground && bun run build:studio",
     "demo": "bun run packages/cli/src/index.ts demo",
-    "build:ui": "bun run build:playground && bun run build:studio"
+    "build:ui": "bun run build:playground && bun run build:studio",
+    "test:ui": "bun run build:playground && bun run tests/browser/run.ts"
   },
   "dependencies": {
     "@idemseal/core": "workspace:*",

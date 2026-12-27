@@ -67,3 +67,7 @@ jobs:
             fi
           done
           echo "Bundles verified clean."
+      - name: Exercise live Playground DOM, Web Crypto HMAC & strict CSP in Chrome
+        run: |
+          bun add --no-save playwright-core@1.55.0
+          CHROME_BIN="$(command -v google-chrome)" bun run test:ui
