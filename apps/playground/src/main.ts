@@ -4,12 +4,14 @@ import { auditor } from "./auditor.ts";
 import { lab } from "./lab.ts";
 import { consoleTab } from "./saga.ts";
 import { BrowserLedger } from "./session.ts";
+import { webhookTab } from "./webhooks.ts";
 
 document.addEventListener("DOMContentLoaded", () => {
   const ledger = new BrowserLedger();
   const audit = auditor(ledger);
   const tabs: [Icon, string, HTMLElement][] = [
     ["split", "Chaos Arena", arena(ledger)], ["branch", "Saga & Escrow", consoleTab(ledger)],
+    ["key", "Webhooks & 429 (v0.3)", webhookTab()],
     ["finger", "WYSIWYS Tamper Lab", lab(ledger)], ["file", "Receipts & Auditor", audit.node],
   ];
   const nav = div("wrap tabs");
@@ -25,7 +27,7 @@ document.addEventListener("DOMContentLoaded", () => {
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-controls", body.id);
     tab.addEventListener("keydown", e => {
-      const next = ({ Home:0, End:3, ArrowLeft:(i+3)%4, ArrowRight:(i+1)%4 } as Record<string,number>)[e.key];
+      const next = ({ Home:0, End:tabs.length-1, ArrowLeft:(i+tabs.length-1)%tabs.length, ArrowRight:(i+1)%tabs.length } as Record<string,number>)[e.key];
       if (next !== undefined) {
         e.preventDefault();
         activate(next);

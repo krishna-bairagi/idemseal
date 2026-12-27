@@ -1,0 +1,126 @@
+import {
+  hmacSha256Hex,
+  parseRetryAfterMs,
+  verifyProviderWebhookSignature,
+  type WebhookProviderKind,
+} from "@idemseal/core";
+import { button, div, el, icon, tag } from "../../shared/src/ui.ts";
+
+export function webhookTab(): HTMLElement {
+  let provider: WebhookProviderKind = "stripe";
+  let secret = "whsec_live_idemseal_demo_2026";
+  let payload = JSON.stringify({
+    id: "evt_1P9xIdemSealDemo",
+    type: "charge.succeeded",
+    data: { object: { id: "ch_9921", amount: 4900, currency: "usd", metadata: { effectKey: "eff_stripe_charge_ord_42" } } },
+  }, null, 2);
+  let tamperBody = false;
+  let staleTimestamp = false;
+  let retryHeader = "120";
+
+  const providerSel = el("select");
+  for (const p of ["stripe", "github", "linear"] as WebhookProviderKind[]) {
+    const opt = el("option", "", p.toUpperCase());
+    opt.value = p;
+    providerSel.append(opt);
+  }
+  const secretInput = el("input");
+  secretInput.type = "text";
+  secretInput.value = secret;
+  secretInput.style.width = "100%";
+
+  const bodyBox = el("textarea");
+  bodyBox.rows = 6;
+  bodyBox.value = payload;
+  bodyBox.style.width = "100%";
+
+  const sigOut = div("stack");
+  const retryInput = el("input");
+  retryInput.type = "text";
+  retryInput.value = retryHeader;
+  retryInput.style.width = "100%";
+  const retryOut = div("stack");
+
+  async function evaluateWebhook() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const ts = staleTimestamp ? nowSec - 600 : nowSec;
+    const rawSigned = bodyBox.value;
+    const deliveredBody = tamperBody ? rawSigned.replace("4900", "4901") : rawSigned;
+    const headers: Record<string, string> = {};
+    let headerDisplay = "";
+
+    if (provider === "stripe") {
+      const mac = await hmacSha256Hex(secretInput.value, `${ts}.${rawSigned}`);
+      headers["Stripe-Signature"] = `t=${ts},v1=${mac}`;
+      headerDisplay = `Stripe-Signature: t=${ts},v1=${mac}`;
+    } else if (provider === "github") {
+      const mac = await hmacSha256Hex(secretInput.value, rawSigned);
+      headers["X-Hub-Signature-256"] = `sha256=${mac}`;
+      headerDisplay = `X-Hub-Signature-256: sha256=${mac}`;
+    } else {
+      const mac = await hmacSha256Hex(secretInput.value, rawSigned);
+      headers["Linear-Signature"] = mac;
+      headerDisplay = `Linear-Signature: ${mac}`;
+    }
+
+    const res = await verifyProviderWebhookSignature(provider, deliveredBody, headers, secretInput.value, {
+      nowMs: nowSec * 1000,
+      toleranceSec: 300,
+    });
+
+    sigOut.replaceChildren(
+      div("row",
+        tag(res.valid ? "HMAC_VERIFIED → CAS RECONCILED" : "SIGNATURE_REJECTED (401)", res.valid ? "green" : "red"),
+        tamperBody ? tag("Body Tampered (+1¢)", "amber") : tag("Payload Intact", ""),
+        staleTimestamp ? tag("Stale Replay (-600s)", "amber") : tag("Fresh Timestamp", "")),
+      el("p", "", res.reason),
+      el("pre", "mono", headerDisplay),
+    );
+  }
+
+  function evaluateRetryAfter() {
+    const ms = parseRetryAfterMs(retryInput.value);
+    retryOut.replaceChildren(
+      div("row",
+        tag(ms !== null ? `COOLDOWN ACTIVE: ${(ms / 1000).toFixed(1)}s` : "NO VALID RETRY-AFTER", ms !== null ? "amber" : "")),
+      el("p", "", ms !== null
+        ? `IdemSealHttpProxy deterministically shields upstream provider for ${ms.toLocaleString()} ms (bounded ≤ 300s) and rejects agent retry bursts with 429.`
+        : "Header did not parse as RFC 9110 delta-seconds or HTTP-date."),
+    );
+  }
+
+  providerSel.addEventListener("change", () => { provider = providerSel.value as WebhookProviderKind; void evaluateWebhook(); });
+  secretInput.addEventListener("input", () => { secret = secretInput.value; void evaluateWebhook(); });
+  bodyBox.addEventListener("input", () => { payload = bodyBox.value; void evaluateWebhook(); });
+  retryInput.addEventListener("input", evaluateRetryAfter);
+
+  const btnValid = button("Sign Authentic Webhook", () => { tamperBody = false; staleTimestamp = false; void evaluateWebhook(); }, "primary", "shield");
+  const btnTamper = button("Tamper 1 Byte ($49.00 → $49.01)", () => { tamperBody = !tamperBody; void evaluateWebhook(); }, "warn", "bolt");
+  const btnStale = button("Simulate 600s Replay Attack", () => { staleTimestamp = !staleTimestamp; void evaluateWebhook(); }, "ghost", "clock");
+
+  const retryBtns = div("row",
+    button("Delta 120s", () => { retryInput.value = "120"; evaluateRetryAfter(); }, "ghost"),
+    button("HTTP-Date (+45s)", () => { retryInput.value = new Date(Date.now() + 45_000).toUTCString(); evaluateRetryAfter(); }, "ghost"),
+    button("Capped 9999s", () => { retryInput.value = "9999"; evaluateRetryAfter(); }, "ghost"),
+    button("Invalid Header", () => { retryInput.value = "soon"; evaluateRetryAfter(); }, "ghost"),
+  );
+
+  void evaluateWebhook();
+  evaluateRetryAfter();
+
+  return div("stack",
+    el("section", "card",
+      div("row", icon("key", 18), el("h2", "", "HMAC-SHA256 Signed Webhook Reconciler (v0.3.0)")),
+      el("p", "", "Resolves 504 UNKNOWN_AMBIGUOUS effects atomically via CAS using Web Crypto constant-time HMAC-SHA256 verification and 300s replay windows."),
+      div("row", btnValid, btnTamper, btnStale),
+      el("label", "", "Provider", providerSel),
+      el("label", "", "Webhook Signing Secret", secretInput),
+      el("label", "", "Webhook JSON Payload", bodyBox),
+      sigOut),
+    el("section", "card",
+      div("row", icon("clock", 18), el("h2", "", "RFC 9110 Retry-After 429 Cooldown Shield")),
+      el("p", "", "Deterministically parses delta-seconds and HTTP-date Retry-After headers to prevent agent retry storms against rate-limited SaaS APIs."),
+      retryBtns,
+      el("label", "", "Retry-After Header Value", retryInput),
+      retryOut));
+}
