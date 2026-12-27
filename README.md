@@ -5,8 +5,15 @@
 
 > **Your AI agent retried a Stripe refund after a 504 timeout. Without IdemSeal, it charged/refunded twice and emailed the customer about an order that failed to ship. With IdemSeal, it settles at most once, holds irreversible comms in Escrow until commit, and unwinds half-failed sagas LIFO.**
 
-**Live Browser Playground (Zero-Mock `@idemseal/core` + Web Crypto Ed25519):**
+**Live Browser Playground (`v0.5.0` — Zero-Mock `@idemseal/core` + Web Crypto Ed25519 + OTLP & HMAC Webhooks):**
 [https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app](https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app)
+
+### 3-Second SHA-256 Verified Install (`v0.5.0`)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/krishna-bairagi/idemseal/main/install.sh | sh
+idemseal demo
+```
 
 ---
 
@@ -21,14 +28,17 @@ Modern AI agents invoke real-money and irreversible SaaS APIs (Stripe, Shopify, 
 
 ---
 
-## Completing the Autonomous Agent Safety Quartet
+## Part of the 5-Layer Autonomous Agent Safety Quintet (`v0.5.0`)
 
-| Quadrant | Flagship | Exact Non-Overlapping Responsibility |
-| :--- | :--- | :--- |
-| **1. Egress & Secrets** | **[ShroudKey](https://github.com/krishna-bairagi/shroudkey)** | Decides whether a request may leave (secrets, SigV4, Tier-2 TLS, MCP rug-pull). |
-| **2. Code Causality** | **[AlibiLock](https://github.com/krishna-bairagi/alibilock)** | Proves whether coding-agent test & diff claims are true (anti-test-gaming). |
-| **3. Internal SQL** | **[RowLatch](https://github.com/krishna-bairagi/rowlatch)** | Guards Postgres/SQLite schema & row mutations (FK cascade, DDL locks, CAS UNDO). |
-| **4. External Effects** | **`IdemSeal`** | **Proves whether an external API/money/email effect already happened, holds irreversible comms in Escrow Outbox, and unwinds half-failed sagas LIFO.** |
+| Plane | Flagship | Live Browser Playground | Exact Non-Overlapping Responsibility |
+| :--- | :--- | :--- | :--- |
+| **1. Secrets & Egress** | **[ShroudKey](https://github.com/krishna-bairagi/shroudkey)** | [Live Playground](https://shroudkey-playground-krishna-bairagis-projects-3d510404.vercel.app) | Decides whether a request may leave (ghost tokens, SigV4, Tier-2 TLS, MCP rug-pull, Dual-Lattice). |
+| **2. Code Causality** | **[AlibiLock](https://github.com/krishna-bairagi/alibilock)** | [Live Playground](https://alibilock-playground-krishna-bairagis-projects-3d510404.vercel.app) | Proves whether coding-agent test & diff claims are true (anti-test-gaming & PR dossiers). |
+| **3. Internal SQL** | **[RowLatch](https://github.com/krishna-bairagi/rowlatch)** | [Live Playground](https://rowlatch-playground-krishna-bairagis-projects-3d510404.vercel.app) | Guards Postgres/MySQL/SQLite mutations (FK cascades, DDL locks, SQL grain & CAS UNDO). |
+| **4. External APIs** | **`IdemSeal`** | [Live Playground](https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app) | **Proves whether an external API/money/email effect already happened, verifies webhooks, holds irreversible comms in Escrow, and unwinds half-failed sagas LIFO.** |
+| **5. Browser / DOM** | **[DomClamp](https://github.com/krishna-bairagi/domclamp)** | [Live Playground](https://domclamp-playground-krishna-bairagis-projects-3d510404.vercel.app) | Browser-agent DOM TOCTOU witness, hidden-AXTree WCAG firewall & Live 5-Plane Quintet Proof Studio. |
+
+> Track all 5 Flagships, live playgrounds & CI status on the **[AI Lab Radar Dashboard](https://ai-lab-radar-krishna-bairagis-projects-3d510404.vercel.app)**.
 
 ---
 
