@@ -16,6 +16,10 @@ inputs:
     description: "Fail CI on high-severity findings as well as critical"
     required: false
     default: "false"
+  dlq-events:
+    description: "Optional v0.6.0 JSON trace of provider failure events for Poison-Pill DLQ circuit-breaker evaluation"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -36,17 +40,29 @@ runs:
         IS_FILES: ${{ inputs.files }}
         IS_SARIF: ${{ inputs.sarif }}
         IS_STRICT: ${{ inputs.strict }}
+        IS_DLQ_EVENTS: ${{ inputs.dlq-events }}
         IS_ACTION_PATH: ${{ github.action_path }}
+        IS_WORKSPACE: ${{ github.workspace }}
       run: |
         set -euo pipefail
+        resolve_path() { [[ "$1" = /* ]] && echo "$1" || echo "$IS_WORKSPACE/$1"; }
         ARGS=(check)
         if [ -n "$IS_SARIF" ]; then
-          ARGS+=(--sarif "$IS_SARIF")
+          ARGS+=(--sarif "$(resolve_path "$IS_SARIF")")
         fi
         if [ "$IS_STRICT" = "true" ]; then
           ARGS+=(--strict)
         fi
-        # shellcheck disable=SC2206
-        FILE_ARR=($IS_FILES)
-        ARGS+=(-- "${FILE_ARR[@]}")
-        bun run "$IS_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"
+        RESOLVED_FILES=()
+        while IFS= read -r line; do
+          for token in $line; do
+            [[ -z "$token" ]] && continue
+            RESOLVED_FILES+=("$(resolve_path "$token")")
+          done
+        done <<< "$IS_FILES"
+        ARGS+=(-- "${RESOLVED_FILES[@]}")
+        cd "$IS_ACTION_PATH"
+        bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"
+        if [ -n "$IS_DLQ_EVENTS" ]; then
+          bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" dlq-eval "$(resolve_path "$IS_DLQ_EVENTS")"
+        fi
