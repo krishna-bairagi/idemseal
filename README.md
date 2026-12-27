@@ -6,17 +6,17 @@
 
 > **Your AI agent retried a Stripe refund after a 504 timeout. Without IdemSeal, it charged/refunded twice and emailed the customer about an order that failed to ship. With IdemSeal, it settles at most once, holds irreversible comms in Escrow until commit, and unwinds half-failed sagas LIFO.**
 
-**Live Browser Playground (`v0.6.0` — Zero-Mock `@idemseal/core` + Web Crypto Ed25519 + OTLP & HMAC Webhooks):**
+**Live Browser Playground (`v0.7.0` — Zero-Mock `@idemseal/core` + Web Crypto Ed25519 + OTLP & HMAC Webhooks):**
 [https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app](https://idemseal-playground-krishna-bairagis-projects-3d510404.vercel.app)
 
-### 3-Second SHA-256 Verified Install (`v0.6.0`)
+### 3-Second SHA-256 Verified Install (`v0.7.0`)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/krishna-bairagi/idemseal/main/install.sh | sh
 idemseal demo
 ```
 
-### New in `v0.6.0`: Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker
+### New in `v0.7.0`: Poison-Pill DLQ Quarantine & Runaway-Retry Circuit Breaker
 
 Stops infinite agent retry storms (`RetryCircuitBreaker` + `classifyRetryOutcome`): quarantines non-retryable HTTP 400/401/403/409 failures on attempt #1 (0 wasted retries), locks HTTP 504 for read-back reconciliation, enforces bounded exponential backoff + session retry ceilings, and gates operator DLQ replays.
 
@@ -38,7 +38,7 @@ Modern AI agents invoke real-money and irreversible SaaS APIs (Stripe, Shopify, 
 
 ---
 
-## Part of the 5-Layer Autonomous Agent Safety Quintet (`v0.6.0`)
+## Part of the 5-Layer Autonomous Agent Safety Quintet (`v0.7.0`)
 
 | Plane | Flagship | Live Browser Playground | Exact Non-Overlapping Responsibility |
 | :--- | :--- | :--- | :--- |

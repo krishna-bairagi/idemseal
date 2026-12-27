@@ -2,6 +2,13 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [0.7.0] - 2026-12-28
+
+### Added
+- **Deterministic Financial Budget & Spend-Velocity Circuit Breaker (`BudgetVelocityGuard` + `idemseal budget-eval`)**: enforces single-effect, sliding-window spend & call-count velocity, per-provider, and per-session integer-cent caps with automatic spike freeze & operator override.
+- **Native SPKI-PEM Quartet Interop**: verifies real exported `ShroudKey` and `AlibiLock` receipts directly inside 4-plane Quartet bundles.
+- **Interactive Poison-Pill DLQ Circuit Breaker Playground**, `idemseal dlq-eval` CLI, SLSA Build Provenance (`release.yml`), and hardened `--no-env-file` Composite Action (`action.yml`).
+
 ## [0.6.0] — 2026-12-28
 
 ### Added

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  BudgetVelocityGuard,
   RetryCircuitBreaker,
   auditToolManifest,
   buildSarifReport,
@@ -257,6 +258,35 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (cmd === "demo") return cmdDemo();
   if (cmd === "doctor") return cmdDoctor();
   if (cmd === "check") return cmdCheck(positional.slice(1), flags);
+
+  if (cmd === "budget-eval") {
+    const file = positional[1];
+    if (!file) {
+      console.error("Usage: idemseal budget-eval <spend-events.json> [--max-session-cents N] [--max-window-cents M] [--json]");
+      return 2;
+    }
+    const raw = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as Array<{
+      effectKey: string;
+      provider: string;
+      amountCents: number;
+      timestampMs: number;
+    }>;
+    const guard = new BudgetVelocityGuard({
+      ...(typeof flags["max-session-cents"] === "string" ? { maxSessionSpendCents: Number(flags["max-session-cents"]) } : {}),
+      ...(typeof flags["max-window-cents"] === "string" ? { maxWindowSpendCents: Number(flags["max-window-cents"]) } : {}),
+    });
+    const evaluations = raw.map((ev) => guard.evaluate(ev));
+    const deniedCount = evaluations.filter((e) => !e.allowed).length;
+    if (flags.json === true) {
+      console.log(JSON.stringify({ eventsEvaluated: evaluations.length, deniedCount, evaluations }, null, 2));
+    } else {
+      console.log(`IdemSeal Budget Velocity Guard: ${evaluations.length} event(s), ${deniedCount} denied`);
+      for (const e of evaluations) {
+        console.log(`  [${e.allowed ? "ALLOW" : "DENY"}] ${e.code}: ${e.reason}`);
+      }
+    }
+    return deniedCount > 0 ? 2 : 0;
+  }
 
   if (cmd === "dlq-eval") {
     const file = positional[1];
