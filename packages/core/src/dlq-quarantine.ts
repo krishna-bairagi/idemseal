@@ -251,3 +251,56 @@ export class RetryCircuitBreaker {
     return updated;
   }
 }
+
+/**
+ * Formats IdemSeal DLQ Quarantine & Runaway-Retry decisions into OASIS SARIF 2.1.0
+ * for GitHub Code Scanning / CI annotations.
+ */
+export function buildDlqQuarantineSarif(
+  decisions: RetryDecision[],
+  artifactUri = "dlq-events.json",
+  version = "0.9.0"
+): Record<string, unknown> {
+  const flagged = decisions.filter((d) => d.action === "QUARANTINE_DLQ" || d.action === "LOCK_FOR_RECONCILE");
+  const ruleMap = new Map<string, Record<string, unknown>>();
+  for (const d of flagged) {
+    const id = `IDEMSEAL.${d.action}`;
+    if (!ruleMap.has(id)) {
+      ruleMap.set(id, {
+        id,
+        shortDescription: { text: `IdemSeal DLQ circuit-breaker action: ${d.action}` },
+        defaultConfiguration: { level: d.action === "QUARANTINE_DLQ" ? "error" : "warning" },
+      });
+    }
+  }
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "IdemSeal",
+            version,
+            informationUri: "https://github.com/krishna-bairagi/idemseal",
+            rules: Array.from(ruleMap.values()),
+          },
+        },
+        results: flagged.map((d) => ({
+          ruleId: `IDEMSEAL.${d.action}`,
+          level: d.action === "QUARANTINE_DLQ" ? "error" : "warning",
+          message: { text: `${d.reason} (class=${d.failureClass}, attempt=${d.attemptNumber})` },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: artifactUri },
+                region: { startLine: 1 },
+              },
+            },
+          ],
+          properties: { action: d.action, failureClass: d.failureClass, attemptNumber: d.attemptNumber },
+        })),
+      },
+    ],
+  };
+}

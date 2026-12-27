@@ -20,6 +20,18 @@ inputs:
     description: "Optional v0.6.0 JSON trace of provider failure events for Poison-Pill DLQ circuit-breaker evaluation"
     required: false
     default: ""
+  dlq-sarif:
+    description: "Optional v0.9.0 SARIF 2.1.0 output path for DLQ circuit-breaker quarantine findings"
+    required: false
+    default: ""
+  budget-events:
+    description: "Optional v0.7.0/v0.9.0 JSON trace of financial spend events for BudgetVelocityGuard evaluation"
+    required: false
+    default: ""
+  budget-sarif:
+    description: "Optional v0.9.0 SARIF 2.1.0 output path for financial budget-velocity denials"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -41,6 +53,9 @@ runs:
         IS_SARIF: ${{ inputs.sarif }}
         IS_STRICT: ${{ inputs.strict }}
         IS_DLQ_EVENTS: ${{ inputs.dlq-events }}
+        IS_DLQ_SARIF: ${{ inputs.dlq-sarif }}
+        IS_BUDGET_EVENTS: ${{ inputs.budget-events }}
+        IS_BUDGET_SARIF: ${{ inputs.budget-sarif }}
         IS_ACTION_PATH: ${{ github.action_path }}
         IS_WORKSPACE: ${{ github.workspace }}
       run: |
@@ -64,5 +79,16 @@ runs:
         cd "$IS_ACTION_PATH"
         bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${ARGS[@]}"
         if [ -n "$IS_DLQ_EVENTS" ]; then
-          bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" dlq-eval "$(resolve_path "$IS_DLQ_EVENTS")"
+          DLQ_ARGS=(dlq-eval "$(resolve_path "$IS_DLQ_EVENTS")")
+          if [ -n "$IS_DLQ_SARIF" ]; then
+            DLQ_ARGS+=(--sarif "$(resolve_path "$IS_DLQ_SARIF")")
+          fi
+          bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${DLQ_ARGS[@]}"
+        fi
+        if [ -n "$IS_BUDGET_EVENTS" ]; then
+          BUD_ARGS=(budget-eval "$(resolve_path "$IS_BUDGET_EVENTS")")
+          if [ -n "$IS_BUDGET_SARIF" ]; then
+            BUD_ARGS+=(--sarif "$(resolve_path "$IS_BUDGET_SARIF")")
+          fi
+          bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${BUD_ARGS[@]}"
         fi

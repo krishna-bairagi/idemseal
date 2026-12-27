@@ -305,3 +305,61 @@ export class BudgetVelocityGuard {
     };
   }
 }
+
+/**
+ * Formats IdemSeal Financial Budget & Spend-Velocity evaluations into OASIS SARIF 2.1.0
+ * for GitHub Code Scanning / CI annotations.
+ */
+export function buildBudgetGuardSarif(
+  evaluations: BudgetEvaluationResult[],
+  artifactUri = "spend-events.json",
+  version = "0.9.0"
+): Record<string, unknown> {
+  const denied = evaluations.filter((e) => !e.allowed);
+  const ruleMap = new Map<string, Record<string, unknown>>();
+  for (const e of denied) {
+    const id = `IDEMSEAL.${e.code}`;
+    if (!ruleMap.has(id)) {
+      ruleMap.set(id, {
+        id,
+        shortDescription: { text: `IdemSeal financial budget guard rule: ${e.code}` },
+        defaultConfiguration: { level: "error" },
+      });
+    }
+  }
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "IdemSeal",
+            version,
+            informationUri: "https://github.com/krishna-bairagi/idemseal",
+            rules: Array.from(ruleMap.values()),
+          },
+        },
+        results: denied.map((e) => ({
+          ruleId: `IDEMSEAL.${e.code}`,
+          level: "error",
+          message: { text: e.reason },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: artifactUri },
+                region: { startLine: 1 },
+              },
+            },
+          ],
+          properties: {
+            code: e.code,
+            sessionSpendCents: e.sessionSpendCents,
+            windowSpendCents: e.windowSpendCents,
+            frozen: e.frozen,
+          },
+        })),
+      },
+    ],
+  };
+}

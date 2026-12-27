@@ -2,6 +2,13 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [0.9.0] — 2026-12-28
+
+### Unified OASIS SARIF 2.1.0 & GitHub PR Code Scanning
+- **Budget & DLQ SARIF 2.1.0 (`buildBudgetGuardSarif`, `buildDlqQuarantineSarif`):** Emits OASIS SARIF 2.1.0 (`IDEMSEAL.BUDGET_*`, `IDEMSEAL.QUARANTINE_DLQ`) via `idemseal budget-eval --sarif <out>` and `idemseal dlq-eval --sarif <out>`.
+- **GitHub Action (`action.yml`):** Added `budget-events`, `budget-sarif`, and `dlq-sarif` inputs running isolated via `--no-env-file`.
+- **Tests:** Added `tests/e2e/v090_sarif_audit.test.ts` (`61/61` tests passing).
+
 ## [0.8.0] — 2026-12-28
 
 ### Security Hardening (Claude Opus Red-Team Audit — P0-17 through P0-19 + P1s)

@@ -7,6 +7,8 @@ import {
   BudgetVelocityGuard,
   RetryCircuitBreaker,
   auditToolManifest,
+  buildBudgetGuardSarif,
+  buildDlqQuarantineSarif,
   buildSarifReport,
   CHAOS_SCENARIOS,
   ChaosProviderWorld,
@@ -262,7 +264,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (cmd === "budget-eval") {
     const file = positional[1];
     if (!file) {
-      console.error("Usage: idemseal budget-eval <spend-events.json> [--max-session-cents N] [--max-window-cents M] [--json]");
+      console.error("Usage: idemseal budget-eval <spend-events.json> [--max-session-cents N] [--max-window-cents M] [--sarif budget.sarif] [--json]");
       return 2;
     }
     const raw = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as Array<{
@@ -277,6 +279,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     });
     const evaluations = raw.map((ev) => guard.evaluate(ev));
     const deniedCount = evaluations.filter((e) => !e.allowed).length;
+    if (typeof flags.sarif === "string") {
+      const sarifOut = resolve(cwd, flags.sarif);
+      mkdirSync(dirname(sarifOut), { recursive: true });
+      writeFileSync(sarifOut, JSON.stringify(buildBudgetGuardSarif(evaluations, file, "0.9.0"), null, 2) + "\n", "utf8");
+      console.log(`Wrote SARIF 2.1.0 report to ${flags.sarif}`);
+    }
     if (flags.json === true) {
       console.log(JSON.stringify({ eventsEvaluated: evaluations.length, deniedCount, evaluations }, null, 2));
     } else {
@@ -291,7 +299,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (cmd === "dlq-eval") {
     const file = positional[1];
     if (!file) {
-      console.error("Usage: idemseal dlq-eval <failures.json> [--max-attempts N] [--session-budget M] [--json]");
+      console.error("Usage: idemseal dlq-eval <failures.json> [--max-attempts N] [--session-budget M] [--sarif dlq.sarif] [--json]");
       return 2;
     }
     const raw = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as Array<{
@@ -307,6 +315,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     });
     const decisions = raw.map((ev) => breaker.recordFailure(ev));
     const dlq = breaker.listDlq();
+    if (typeof flags.sarif === "string") {
+      const sarifOut = resolve(cwd, flags.sarif);
+      mkdirSync(dirname(sarifOut), { recursive: true });
+      writeFileSync(sarifOut, JSON.stringify(buildDlqQuarantineSarif(decisions, file, "0.9.0"), null, 2) + "\n", "utf8");
+      console.log(`Wrote SARIF 2.1.0 report to ${flags.sarif}`);
+    }
     if (flags.json === true) {
       console.log(JSON.stringify({ eventsEvaluated: decisions.length, quarantinedCount: dlq.length, decisions, dlq }, null, 2));
     } else {
