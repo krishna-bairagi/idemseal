@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to **IdemSeal** are documented in this file.
+
+## [0.4.0] — 2026-12-27
+
+### Added
+- **Unified OpenTelemetry OTLP/HTTP JSON Journal Exporter (`packages/core/src/otlp-alerts.ts`):** Converts 13-state side-effect journals into deterministic OTLP spans with `ERROR` status on `504 UNKNOWN_AMBIGUOUS`, drift, and escalation events.
+- **Constant-Time HMAC-SHA256 Signed Escalation Alerts & Slack Block Kit Formatter:** Signs and verifies outbound escalation alerts with replay protection.
+- **Real Headless Chrome Playwright Playground E2E CI (`tests/browser/`):** Verifies Webhooks & 429 (`HMAC_VERIFIED`), WYSIWYS Tamper Lab, Receipts & Auditor, strict CSP, and zero HTTP `4xx/5xx` in GitHub Actions CI.
+
+## [0.3.0] — 2026-12-27
+
+### Added
+- **Cryptographic HMAC-SHA256 Webhook Reconciliation (`Stripe`, `GitHub`, `Linear`) & RFC 9110 `Retry-After` 429 Cooldown Shielding.**
+- **Interactive Webhooks & 429 (v0.3) Browser Playground Tab:** Live Web Crypto HMAC-SHA256 verification, tamper/replay simulation, and `Retry-After` parser.
+
+## [0.2.0] — 2026-12-27
+
+### Added
+- **Live Loopback HTTP Side-Effect Reverse Proxy, 4-Quadrant Quartet Ed25519 Verifier (`ShroudKey` + `AlibiLock` + `RowLatch` + `IdemSeal`) & Historical Policy Replay.**
+
+## [0.1.0] — 2026-12-27
+
+### Added
+- Initial release: 13-state write-ahead FSM, atomic SQLite WAL CAS fencing, 504 read-back reconciliation, Deferred Escrow Outbox, LIFO saga compensation, Ed25519 WYSIWYS approvals, MCP airlock, Local Studio, and Vercel Browser Playground.
