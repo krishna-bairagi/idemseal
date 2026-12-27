@@ -257,11 +257,11 @@ export class RetryCircuitBreaker {
  * for GitHub Code Scanning / CI annotations.
  */
 export function buildDlqQuarantineSarif(
-  decisions: RetryDecision[],
+  decisions: RetryEvaluationResult[],
   artifactUri = "dlq-events.json",
   version = "0.9.0"
 ): Record<string, unknown> {
-  const flagged = decisions.filter((d) => d.action === "QUARANTINE_DLQ" || d.action === "LOCK_FOR_RECONCILE");
+  const flagged = decisions.filter((d) => d.action === "QUARANTINE_DLQ" || d.action === "LOCK_AMBIGUOUS_RECONCILE");
   const ruleMap = new Map<string, Record<string, unknown>>();
   for (const d of flagged) {
     const id = `IDEMSEAL.${d.action}`;
