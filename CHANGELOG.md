@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.6.0] - 2026-12-28
+
+### Added
+- **Reproducible Empirical Latency & Throughput Benchmark Suite (`benchmarks/bench.ts` + `bun run bench`):** Measures p50/p95/p99 and ops/s across in-memory `createIdemSealGuard` replay (41.9k ops/s, p50 17.2 µs), on-disk `SqliteGuardStore` WAL `BEGIN IMMEDIATE` commits (1,984 commits/s, p50 0.37 ms) & durable replay hits (35.6k ops/s), `BudgetVelocityGuard + RetryCircuitBreaker` (216.7k ops/s), and Stripe HMAC-SHA256 webhook verification (65.7k ops/s), with `--json` output and results documented in `README.md`.
+
 ## [1.5.0] - 2026-12-28
 
 ### Added

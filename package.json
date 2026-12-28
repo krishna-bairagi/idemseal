@@ -1,6 +1,6 @@
 {
   "name": "idemseal",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "External side-effect idempotency ledger, 504-after-commit read-back reconciliation, deferred irreversible Escrow Outbox, idempotent LIFO saga compensation & WYSIWYS Ed25519 approval binding for AI agents.",
   "type": "module",
@@ -16,7 +16,8 @@
     "build": "bun run build:cli && bun run build:playground && bun run build:studio",
     "demo": "bun run packages/cli/src/index.ts demo",
     "build:ui": "bun run build:playground && bun run build:studio",
-    "test:ui": "bun run build:playground && bun run tests/browser/run.ts"
+    "test:ui": "bun run build:playground && bun run tests/browser/run.ts",
+    "bench": "bun run benchmarks/bench.ts"
   },
   "dependencies": {
     "@idemseal/core": "workspace:*",
