@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.8.0] - 2026-12-28
+
+### Added
+- **AI Agent Tool-Schema Side-Effect & Bounds Auditor (`auditToolSchemaSafety` + `buildToolSchemaSarif` + `idemseal audit-tools --sarif`):** Audits OpenAI/Anthropic/MCP JSON tool schemas before exposure to autonomous agents — blocking mutating tools missing `idempotencyKey`, unbounded financial amounts (`minimum`/`maximum`), unconstrained destructive target strings (`enum`/`pattern`), and unbounded batch arrays (`maxItems`) at 0% FPR.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

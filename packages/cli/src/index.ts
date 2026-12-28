@@ -7,9 +7,11 @@ import {
   BudgetVelocityGuard,
   RetryCircuitBreaker,
   auditToolManifest,
+  auditToolSchemaSafety,
   buildBudgetGuardSarif,
   buildDlqQuarantineSarif,
   buildSarifReport,
+  buildToolSchemaSarif,
   CHAOS_SCENARIOS,
   ChaosProviderWorld,
   extractToolsFromDocument,
@@ -33,7 +35,7 @@ import {
   SqliteLedgerStore,
 } from "@idemseal/daemon";
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const BOOLEAN_FLAGS = new Set(["json", "strict", "help", "force", "demo", "version"]);
 
 function parseBoolString(v: string): boolean | string {
@@ -549,6 +551,36 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       for (const e of report.errors) console.error(`  - ${e}`);
     }
     return report.valid ? 0 : 1;
+  }
+
+  if (cmd === "audit-tools") {
+    const file = positional[1];
+    if (!file || !existsSync(resolve(cwd, file))) {
+      console.error("Usage: idemseal audit-tools <tools.json> [--sarif tools.sarif] [--json]");
+      return 2;
+    }
+    const parsed = JSON.parse(readFileSync(resolve(cwd, file), "utf8")) as unknown;
+    const tools = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { tools?: unknown[] }).tools)
+        ? (parsed as { tools: unknown[] }).tools
+        : [];
+    const report = auditToolSchemaSafety(tools as Parameters<typeof auditToolSchemaSafety>[0]);
+    if (typeof flags.sarif === "string") {
+      const sarifOut = resolve(cwd, flags.sarif);
+      mkdirSync(dirname(sarifOut), { recursive: true });
+      writeFileSync(sarifOut, JSON.stringify(buildToolSchemaSarif(report, file, VERSION), null, 2) + "\n", "utf8");
+      console.log(`Wrote SARIF 2.1.0 report to ${flags.sarif}`);
+    }
+    if (flags.json === true) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`IdemSeal Tool-Schema Audit: ${report.passed ? "PASSED" : "BLOCKED"} (${report.toolsScanned} tools, ${report.blockCount} blocks)`);
+      for (const f of report.findings) {
+        console.log(`  [${f.severity.toUpperCase()}] ${f.code} (${f.toolName}${f.property ? "." + f.property : ""}): ${f.reason}`);
+      }
+    }
+    return report.passed ? 0 : 2;
   }
 
   if (cmd === "studio") {
