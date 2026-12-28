@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.7.0] - 2026-12-28
+
+### Added
+- **Stateful SQLite WAL Concurrency & FSM Invariant Fuzzer (`tests/fuzz/v170_property_fuzz.test.ts` — 913 assertions):** Drives 600 randomized multi-key operations (200/204/400/503 + payload drift mutations) over real on-disk `SqliteGuardStore`, proving `settledExecCount[key] <= 1` and zero budget cap breaches across every run.
+
 ## [1.6.0] - 2026-12-28
 
 ### Added
