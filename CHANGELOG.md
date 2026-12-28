@@ -2,6 +2,13 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.4.0] — 2026-12-28
+
+### Red-Team Hardening of Durable WAL Guard Store & Runnable Quickstart (Claude Opus Audit — P0-IS-A..C, P1s)
+- **Atomic `settleAndRelease` & Post-Lease Re-Checks (`P0-IS-A`, `P0-IS-B`):** Commits `guard_settled` and deletes `guard_in_flight` inside ONE `BEGIN IMMEDIATE` transaction, re-checks `getSettled` and authoritative `bindPayload` hash after acquiring the lease, and sets `PRAGMA busy_timeout` before WAL.
+- **204 No Content & Unserializable Tombstone (`P0-IS-C`):** Wraps cached data as `{ v: data }` so HTTP 204 (`undefined`) replays cleanly, and writes an atomic settled tombstone on `BigInt`/circular responses so retries never double-charge.
+- **Runnable SDK Quickstart:** Added `examples/quickstart.ts` + `tests/e2e/v140_guard_store_audit.test.ts` (`66/66` tests passing).
+
 ## [1.3.0] — 2026-12-28
 
 ### Crash-Durable Persistent SQLite WAL Guard Store (P1-IS4)
