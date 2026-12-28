@@ -50,6 +50,7 @@ describe("IdemSeal v1.8.0 — AI Agent Tool-Schema Side-Effect & Bounds Auditor 
         name: "create_stripe_refund",
         inputSchema: {
           type: "object",
+          required: ["idempotencyKey"],
           properties: {
             idempotencyKey: { type: "string" },
             amountCents: { type: "integer", minimum: 1, maximum: 50_000 },
@@ -60,6 +61,7 @@ describe("IdemSeal v1.8.0 — AI Agent Tool-Schema Side-Effect & Bounds Auditor 
         name: "delete_cluster_records",
         inputSchema: {
           type: "object",
+          required: ["idempotencyKey"],
           properties: {
             idempotencyKey: { type: "string" },
             environment: { type: "string", enum: ["dev", "staging"] },

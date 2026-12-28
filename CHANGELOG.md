@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.9.0] - 2026-12-28
+
+### Security Hardening (4th Independent Red-Team Audit — 5/5 P0s + P1 Closed)
+- **Tool-Schema Auditor Hardening (`tool-schema-audit.ts`, `P0-IS-1..5`, `P1-IS-1`):** Rejected untrusted `readOnlyHint: true` overrides on mutating/destructive tools, required string `idempotencyKey` to appear in `inputSchema.required` while blocking `disable_idempotency`/`skip_dedup`, added acronym-aware `splitCamel` (`DBDelete`), rejected `Infinity`/`NaN`/negative bounds & match-all `pattern: ".*"`/`enum: ["*"]`, added recursive schema traversal (`properties`/`items`/`anyOf`/`oneOf`/`allOf`), and achieved 0% FPR on `list_payments`, `get_execution_logs`, `exclusiveMinimum`, and `price_id`.
+
 ## [1.8.0] - 2026-12-28
 
 ### Added
