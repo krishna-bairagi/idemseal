@@ -32,6 +32,14 @@ inputs:
     description: "Optional v0.9.0 SARIF 2.1.0 output path for financial budget-velocity denials"
     required: false
     default: ""
+  tool-schema:
+    description: "Optional v1.9.0 OpenAI/Anthropic/MCP JSON tool definitions file to audit for idempotency & bounds"
+    required: false
+    default: ""
+  tool-schema-sarif:
+    description: "Optional v1.9.0 SARIF 2.1.0 output path for AI tool-schema safety findings"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -56,6 +64,8 @@ runs:
         IS_DLQ_SARIF: ${{ inputs.dlq-sarif }}
         IS_BUDGET_EVENTS: ${{ inputs.budget-events }}
         IS_BUDGET_SARIF: ${{ inputs.budget-sarif }}
+        IS_TOOL_SCHEMA: ${{ inputs.tool-schema }}
+        IS_TOOL_SCHEMA_SARIF: ${{ inputs.tool-schema-sarif }}
         IS_ACTION_PATH: ${{ github.action_path }}
         IS_WORKSPACE: ${{ github.workspace }}
       run: |
@@ -91,4 +101,11 @@ runs:
             BUD_ARGS+=(--sarif "$(resolve_path "$IS_BUDGET_SARIF")")
           fi
           bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${BUD_ARGS[@]}"
+        fi
+        if [ -n "$IS_TOOL_SCHEMA" ]; then
+          TS_ARGS=(audit-tools "$(resolve_path "$IS_TOOL_SCHEMA")")
+          if [ -n "$IS_TOOL_SCHEMA_SARIF" ]; then
+            TS_ARGS+=(--sarif "$(resolve_path "$IS_TOOL_SCHEMA_SARIF")")
+          fi
+          bun run --no-env-file "$IS_ACTION_PATH/packages/cli/src/index.ts" "${TS_ARGS[@]}"
         fi

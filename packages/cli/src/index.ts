@@ -35,7 +35,7 @@ import {
   SqliteLedgerStore,
 } from "@idemseal/daemon";
 
-const VERSION = "1.9.0";
+const VERSION = "2.0.0";
 const BOOLEAN_FLAGS = new Set(["json", "strict", "help", "force", "demo", "version"]);
 
 function parseBoolString(v: string): boolean | string {

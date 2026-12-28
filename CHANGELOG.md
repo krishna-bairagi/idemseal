@@ -2,6 +2,12 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [2.0.0] - 2026-12-28
+
+### Added — Enterprise Agent-Safety Platform Milestone
+- **GitHub Action AI Tool-Schema Gate (`action.yml`):** Added `tool-schema` and `tool-schema-sarif` inputs wiring `idemseal audit-tools --sarif` into hardened `--no-env-file` CI workflows for native GitHub Code Scanning.
+- **Interactive AI Tool-Schema Side-Effect & Bounds Auditor in Live Playground:** Runs real red-team-hardened `auditToolSchemaSafety()` directly in the browser comparing unsafe `DBDelete` (`readOnlyHint` spoof, `disable_idempotency`, `Infinity` cap, `pattern: ".*"`) against clean required-`idempotencyKey` bounded tools.
+
 ## [1.9.0] - 2026-12-28
 
 ### Security Hardening (4th Independent Red-Team Audit — 5/5 P0s + P1 Closed)

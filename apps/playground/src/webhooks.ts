@@ -2,10 +2,12 @@ import {
   BudgetVelocityGuard,
   IdemSealBlockedError,
   RetryCircuitBreaker,
+  auditToolSchemaSafety,
   createIdemSealGuard,
   hmacSha256Hex,
   parseRetryAfterMs,
   verifyProviderWebhookSignature,
+  type AgentToolDefinition,
   type WebhookProviderKind,
 } from "@idemseal/core";
 import { button, div, el, icon, tag } from "../../shared/src/ui.ts";
@@ -275,6 +277,64 @@ export function webhookTab(): HTMLElement {
   );
   renderSdk();
 
+  // AI Agent Tool-Schema Side-Effect & Bounds Auditor (v2.0.0)
+  const TOOL_PRESETS: Array<[string, AgentToolDefinition[]]> = [
+    [
+      "Unsafe Agent Tools (4 Findings)",
+      [
+        {
+          name: "DBDelete",
+          description: "Execute SQL to drop tables",
+          readOnlyHint: true,
+          inputSchema: {
+            type: "object",
+            properties: {
+              disable_idempotency: { type: "boolean" },
+              amountCents: { type: "number", minimum: 0, maximum: Infinity },
+              sql_query: { type: "string", pattern: ".*" },
+              recordIds: { type: "array" },
+            },
+          },
+        },
+      ],
+    ],
+    [
+      "Clean Bounded Tools (0% FPR)",
+      [
+        { name: "list_payments", readOnlyHint: true, inputSchema: { type: "object", properties: { price_id: { type: "integer" } } } },
+        {
+          name: "create_refund",
+          inputSchema: {
+            type: "object",
+            required: ["idempotencyKey"],
+            properties: {
+              idempotencyKey: { type: "string" },
+              amountCents: { type: "integer", minimum: 1, maximum: 50_000 },
+              recordIds: { type: "array", maxItems: 25 },
+            },
+          },
+        },
+      ],
+    ],
+  ];
+  let currentTools = TOOL_PRESETS[0]![1];
+  const toolOut = div("stack");
+  function renderTools() {
+    const rep = auditToolSchemaSafety(currentTools);
+    toolOut.replaceChildren(
+      div("row",
+        tag(rep.passed ? "TOOL_SCHEMA_PASSED (0% FPR)" : `TOOL_SCHEMA_BLOCKED (${rep.blockCount} blocks)`, rep.passed ? "green" : "red"),
+        tag(`toolsScanned=${rep.toolsScanned}`, "")),
+      ...(rep.findings.length
+        ? [el("pre", "mono", rep.findings.map((f) => `[${f.code}] ${f.toolName}${f.property ? "." + f.property : ""}: ${f.reason}`).join("\n"))]
+        : [el("p", "", "All mutating tools enforce required string idempotencyKey, finite financial bounds, allowlisted destructive targets, and bounded batch arrays.")]),
+    );
+  }
+  const toolBtns = div("row", ...TOOL_PRESETS.map(([label, tools]) =>
+    button(label, () => { currentTools = tools; renderTools(); }, "ghost")
+  ));
+  renderTools();
+
   return div("stack",
     el("section", "card",
       div("row", icon("key", 18), el("h2", "", "HMAC-SHA256 Signed Webhook Reconciler (v0.3.0)")),
@@ -304,5 +364,10 @@ export function webhookTab(): HTMLElement {
       div("row", icon("shield", 18), el("h2", "", "Drop-In Composite SDK Middleware Guard (v1.4.0)")),
       el("p", "", "Runs real createIdemSealGuard() in-browser: permanent pre-dispatch payload-drift binding, atomic settle-and-release, and HTTP 204 No-Content replay."),
       sdkBtns,
-      sdkOut));
+      sdkOut),
+    el("section", "card",
+      div("row", icon("bolt", 18), el("h2", "", "AI Agent Tool-Schema Side-Effect & Bounds Auditor (v2.0.0)")),
+      el("p", "", "Audits OpenAI/Anthropic/MCP tool JSON Schemas recursively for missing required idempotencyKey, Infinity/unbounded financial caps, pattern:'.*' targets, and unbounded arrays."),
+      toolBtns,
+      toolOut));
 }
