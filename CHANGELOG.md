@@ -2,6 +2,11 @@
 
 All notable changes to **IdemSeal** are documented in this file.
 
+## [1.5.0] - 2026-12-28
+
+### Added
+- **Interactive Drop-In SDK Middleware Guard in Live Playground:** Runs real `createIdemSealGuard()` in-browser demonstrating at-most-once execution replay, permanent pre-dispatch `PAYLOAD_DRIFT_CONFLICT` rejection, and HTTP 204 No-Content replay.
+
 ## [1.4.0] — 2026-12-28
 
 ### Red-Team Hardening of Durable WAL Guard Store & Runnable Quickstart (Claude Opus Audit — P0-IS-A..C, P1s)

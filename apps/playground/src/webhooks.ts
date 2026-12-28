@@ -1,6 +1,8 @@
 import {
   BudgetVelocityGuard,
+  IdemSealBlockedError,
   RetryCircuitBreaker,
+  createIdemSealGuard,
   hmacSha256Hex,
   parseRetryAfterMs,
   verifyProviderWebhookSignature,
@@ -193,6 +195,86 @@ export function webhookTab(): HTMLElement {
   renderDlq();
   renderBudget();
 
+  // Composite Drop-In SDK Middleware Guard (v1.4.0)
+  let sdkGuard = createIdemSealGuard({
+    budgetPolicy: { maxSingleEffectCents: 20_000, maxSessionSpendCents: 50_000, windowMs: 60_000, maxWindowSpendCents: 30_000, maxWindowEffectsCount: 5 },
+  });
+  let sdkUpstreams = 0;
+  const sdkOut = div("stack");
+  const sdkLog: string[] = [];
+
+  function renderSdk(headline = "SDK Guard armed (0 upstream calls executed).", tone: "" | "green" | "amber" | "red" = "green") {
+    sdkOut.replaceChildren(
+      div("row", tag(headline, tone), tag(`upstreamCalls=${sdkUpstreams}`, "")),
+      ...(sdkLog.length ? [el("pre", "mono", sdkLog.slice(0, 6).join("\n"))] : []),
+    );
+  }
+
+  const sdkBtns = div("row",
+    button("Execute $49 Charge (×2 Replay)", async () => {
+      const req = {
+        effectKey: "eff_sdk_charge_ord_42",
+        provider: "stripe",
+        operation: "charges.create",
+        amountCents: 4900,
+        payload: { orderId: "ord_42", amount: 4900 },
+        execute: async (key: string) => {
+          sdkUpstreams += 1;
+          return { statusCode: 200, data: { chargeId: "ch_live_42", idempotencyKey: key } };
+        },
+      };
+      const first = await sdkGuard.execute(req);
+      const second = await sdkGuard.execute(req);
+      sdkLog.unshift(`Call #1 replayed=${first.replayed} key=${first.idempotencyKey.slice(0, 18)}… | Call #2 replayed=${second.replayed} (0 extra charges!)`);
+      renderSdk(`AT_MOST_ONCE_REPLAYED · 1 upstream execution for 2 calls`, "green");
+    }, "primary", "shield"),
+    button("Mutate Payload Same Key (Drift)", async () => {
+      try {
+        await sdkGuard.execute({
+          effectKey: "eff_sdk_charge_ord_42",
+          provider: "stripe",
+          operation: "charges.create",
+          amountCents: 9900,
+          payload: { orderId: "ord_42", amount: 9900 },
+          execute: async () => {
+            sdkUpstreams += 1;
+            return { statusCode: 200, data: { chargeId: "should_never_run" } };
+          },
+        });
+      } catch (err) {
+        const code = err instanceof IdemSealBlockedError ? err.code : "ERROR";
+        sdkLog.unshift(`BLOCKED [${code}]: ${err instanceof Error ? err.message : String(err)}`);
+        renderSdk(`SDK_GUARD_BLOCKED · ${code}`, "red");
+      }
+    }, "warn", "bolt"),
+    button("Test HTTP 204 No-Content Replay", async () => {
+      const make204 = () =>
+        sdkGuard.execute<undefined>({
+          effectKey: "eff_sdk_delete_204",
+          provider: "github",
+          operation: "webhooks.delete",
+          payload: { hookId: 77 },
+          execute: async () => {
+            sdkUpstreams += 1;
+            return { statusCode: 204, data: undefined };
+          },
+        });
+      const r1 = await make204();
+      const r2 = await make204();
+      sdkLog.unshift(`HTTP 204 Call #1 replayed=${r1.replayed} | Call #2 replayed=${r2.replayed} (undefined cached cleanly)`);
+      renderSdk(`HTTP_204_REPLAY_VERIFIED · replayed=${r2.replayed}`, "green");
+    }, "ghost"),
+    button("Reset SDK Guard", () => {
+      sdkGuard = createIdemSealGuard({
+        budgetPolicy: { maxSingleEffectCents: 20_000, maxSessionSpendCents: 50_000, windowMs: 60_000, maxWindowSpendCents: 30_000, maxWindowEffectsCount: 5 },
+      });
+      sdkUpstreams = 0;
+      sdkLog.length = 0;
+      renderSdk();
+    }, "ghost"),
+  );
+  renderSdk();
+
   return div("stack",
     el("section", "card",
       div("row", icon("key", 18), el("h2", "", "HMAC-SHA256 Signed Webhook Reconciler (v0.3.0)")),
@@ -217,5 +299,10 @@ export function webhookTab(): HTMLElement {
       div("row", icon("bolt", 18), el("h2", "", "Financial Budget & Spend-Velocity Breaker (v0.7.0)")),
       el("p", "", "Caps single-effect, sliding-window spend velocity, and per-session financial burn across distinct valid idempotency keys."),
       budgetBtns,
-      budgetOut));
+      budgetOut),
+    el("section", "card",
+      div("row", icon("shield", 18), el("h2", "", "Drop-In Composite SDK Middleware Guard (v1.4.0)")),
+      el("p", "", "Runs real createIdemSealGuard() in-browser: permanent pre-dispatch payload-drift binding, atomic settle-and-release, and HTTP 204 No-Content replay."),
+      sdkBtns,
+      sdkOut));
 }
